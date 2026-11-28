@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build both targets
+        shell: pwsh
+        run: .\gradlew.bat clean build verifyBytecode releaseArchives --console=plain
+      - name: Upload kobol-8 CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-j8
+          path: targets/j8/facade/build/libs/kobolc-8.jar
+      - name: Upload kobol-17 CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-j17
+          path: targets/j17/facade/build/libs/kobolc-17.jar
+
+  smoke:
+    runs-on: windows-latest
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: '8'
+            java: '8'
+            role: 'floor'
+          - target: '8'
+            java: '11'
+            role: 'middle'
+          - target: '8'
+            java: '17'
+            role: 'middle'
+          - target: '8'
+            java: '21'
+            role: 'forward'
+          - target: '17'
+            java: '17'
+            role: 'floor'
+          - target: '17'
+            java: '21'
+            role: 'forward'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+      - name: Smoke kobol-${{ matrix.target }} on Java ${{ matrix.java }} (${{ matrix.role }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jar = (Get-ChildItem -Path . -Recurse -Filter 'kobolc-${{ matrix.target }}.jar' | Select-Object -First 1).FullName
+          if (-not $jar) { throw 'CLI jar not found in downloaded artifact' }
+          $out = Join-Path $pwd "smoke-${{ matrix.target }}-${{ matrix.java }}"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
+          $compile = & $java -jar $jar examples/hello-world.kbl -o $out 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $compile -notmatch 'compiled to') {
+            throw "Compile failed: $compile"
+          }
+          $run = & $java -cp "$out;$jar" HelloWorld 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $run -notmatch 'Hello, World!') {
+            throw "Run failed: $run"
+          }
+          Write-Host $run

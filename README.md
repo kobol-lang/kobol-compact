@@ -1,0 +1,135 @@
+# Kobol Compact
+
+Kobol Compact ships one language on two JVM floors: Java 8 and Java 17. A single
+compiler source tree builds both distributions. Target adapters, CLI identity,
+and dependency pins are the only differences.
+
+Use this repo when deployment cannot move to Java 21. The Java 21 line lives in
+[kobol-lang/kobol](https://github.com/kobol-lang/kobol) and stays separate.
+
+Kobol (with a K) is inspired by COBOL. It is not COBOL: not a dialect, not source
+compatible, and not affiliated with a COBOL vendor or standards body.
+
+## What "compact" means
+
+Compact is scope, not a runtime layer.
+
+- Two distributions: `kobol-8` and `kobol-17`.
+- One shared language, compiler, runtime, and stdlib source tree.
+- No MRJAR, jlink, native image, JRE bundle, or source rewrite.
+- No build step reads a sibling checkout.
+
+## Specification
+
+Language syntax and semantics come from the
+[Kobol Language Specification](https://github.com/kobol-lang/kobol/blob/main/docs/LANGUAGE_SPEC.md).
+Compact implements that SPEC for older JVMs. It does not define a second
+language. When documentation and code disagree, the SPEC is the authority.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `common/compiler` | Lexer, parser, type checker, ASM emitter, CLI core |
+| `common/runtime` | Validation, text, date, test helpers, concurrency shim |
+| `common/stdlib` | HTTP, JSON, XML, JDBC, MongoDB, Redis, text/math helpers |
+| `common/gradle-plugin` | Gradle plugin implementation shared by both ids |
+| `targets/j8`, `targets/j17` | Target modules, adapters, facades |
+| `examples/` | Three shipped smoke programs used by compiler tests |
+| `build-logic/convention` | Target profile and generated `BuildInfo` |
+| `docs/adr` | Architecture decisions |
+
+## Identity
+
+| Item | kobol-8 | kobol-17 |
+| --- | --- | --- |
+| Package root | `dev.kobol.compact.*` | `dev.kobol.compact.*` |
+| CLI facade | `dev.kobol8.MainKt` | `dev.kobol17.MainKt` |
+| CLI | `kobol-8` | `kobol-17` |
+| Compiler jar | `kobolc-8.jar` | `kobolc-17.jar` |
+| Runtime jar | `kobol-runtime-8.jar` | `kobol-runtime-17.jar` |
+| Stdlib jar | `kobol-stdlib-8.jar` | `kobol-stdlib-17.jar` |
+| Plugin jar | `kobol-gradle-plugin-8.jar` | `kobol-gradle-plugin-17.jar` |
+| Plugin id | `dev.kobol8` | `dev.kobol17` |
+| Coordinates | `dev.kobol8:*` | `dev.kobol17:*` |
+| Home env | `KOBOL_8_HOME` | `KOBOL_17_HOME` |
+| Bytecode | major 52 | major 61 |
+
+`BuildInfo` is generated per module. Common code reads it for identity, JVM
+level, dependency versions, and HTTP defaults.
+
+## Runtime profile
+
+| Area | kobol-8 | kobol-17 |
+| --- | --- | --- |
+| Threads | Bounded platform pools | Platform threads |
+| HTTP client | `HttpURLConnection`, optional OkHttp 4.12.0 | `java.net.http.HttpClient` |
+| PATCH | `POST` + `X-HTTP-Method-Override: PATCH` | direct `PATCH` |
+| Javalin | 4.6.8 | 7.2.2 |
+| H2 | 1.4.200 | 2.2.224 |
+| LSP4J | 0.20.1 | 0.23.1 |
+
+Public shim signatures stay unchanged: `runAll`, `runAllFailFast`, and
+`startVirtual`. No external Java concurrency library is used.
+
+## Build
+
+```powershell
+cd kobol-compact
+.\gradlew.bat clean build
+.\gradlew.bat verifyBytecode
+.\gradlew.bat releaseArchives
+```
+
+Pinned: Gradle 8.14.8, Foojay 0.9.0, Kotlin 2.4.21, ASM 9.11.1, JUnit Jupiter
+5.14.5, Platform 1.14.5, MongoDB 5.15.0, Jedis 8.1.0, SLF4J 2.0.20, OkHttp
+4.12.0. Target-only pins live in `gradle/libs.versions.toml`.
+
+`verifyBytecode` checks every shipped jar. Classes under `dev/kobol/compact/`
+must match the target major exactly. No class may exceed the target major. No
+`module-info.class` may enter the Java 8 artifact.
+
+`releaseArchives` writes one zip per target to `build/distributions/`. Each
+archive carries the CLI fat jar, runtime, stdlib, compiler and plugin jars,
+README, ADRs, and license texts.
+
+Install one CLI locally:
+
+```powershell
+.\gradlew.bat :targets:j8:facade:installLocal
+.\gradlew.bat :targets:j17:facade:installLocal
+```
+
+## Test
+
+CI builds both targets, runs unit tests, checks bytecode gates, assembles both
+archives, then compiles and runs `examples/hello-world.kbl`:
+
+- kobol-8 on Java 8, 11, 17, and 21.
+- kobol-17 on Java 17 and 21.
+
+Floor JVMs are the real gate. Java 21 is forward-compatibility proof.
+
+## Tutorials
+
+Tutorial material is not published in this repo. Only `examples/` ships. No
+lesson tree, harness, or tutorial output is tracked.
+
+## Compatibility promise
+
+- Java 8 artifact runs on Java 8 and later and emits major 52.
+- Java 17 artifact runs on Java 17 and later and emits major 61.
+- No build step reads a sibling checkout.
+- No source rewrite, MRJAR, native image, jlink, or JRE bundle.
+- Public concurrency shim signatures do not change.
+
+## Licensing
+
+Code in this repository is available under your choice of
+[Apache License 2.0](LICENSE) or
+[Eclipse Public License 2.0](LICENSE-EPL-2.0.txt). Derivative works must retain
+[NOTICE](NOTICE), per Apache 2.0 section 4.
+
+Documentation under `docs/` is licensed under
+[Creative Commons Attribution 4.0](docs/LICENSE). Attribution goes to The Kobol
+Project.

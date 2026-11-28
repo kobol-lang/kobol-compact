@@ -1,0 +1,23 @@
+.gradle/
+.kotlin/
+build/
+out/
+*.class
+tutorials/
+
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Logs and local smoke output
+*.log
+smoke-*/

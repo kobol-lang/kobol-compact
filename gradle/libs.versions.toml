@@ -1,0 +1,39 @@
+# Kobol compact dependency catalog.
+# Common versions stay single-source; target-only versions carry explicit aliases.
+
+[versions]
+kotlin         = "2.4.21"
+asm            = "9.11.1"
+slf4j          = "2.0.20"
+okhttp         = "4.12.0"
+mongodb        = "5.15.0"
+jedis          = "8.1.0"
+junit          = "5.14.5"
+junit-platform = "1.14.5"
+javalin8       = "4.6.8"
+javalin17      = "7.2.2"
+lsp4j8         = "0.20.1"
+lsp4j17        = "0.23.1"
+h28            = "1.4.200"
+h217           = "2.2.224"
+
+[libraries]
+kotlin-metadata      = { module = "org.jetbrains.kotlin:kotlin-metadata-jvm",     version.ref = "kotlin" }
+asm-core             = { module = "org.ow2.asm:asm",                              version.ref = "asm" }
+asm-util             = { module = "org.ow2.asm:asm-util",                         version.ref = "asm" }
+slf4j-api            = { module = "org.slf4j:slf4j-api",                          version.ref = "slf4j" }
+slf4j-simple         = { module = "org.slf4j:slf4j-simple",                       version.ref = "slf4j" }
+okhttp               = { module = "com.squareup.okhttp3:okhttp",                  version.ref = "okhttp" }
+mongodb              = { module = "org.mongodb:mongodb-driver-sync",              version.ref = "mongodb" }
+jedis                = { module = "redis.clients:jedis",                          version.ref = "jedis" }
+junit-jupiter        = { module = "org.junit.jupiter:junit-jupiter",              version.ref = "junit" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
+javalin8             = { module = "io.javalin:javalin",                           version.ref = "javalin8" }
+javalin17            = { module = "io.javalin:javalin",                           version.ref = "javalin17" }
+lsp4j8               = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j",          version.ref = "lsp4j8" }
+lsp4j17              = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j",          version.ref = "lsp4j17" }
+h28                  = { module = "com.h2database:h2",                            version.ref = "h28" }
+h217                 = { module = "com.h2database:h2",                            version.ref = "h217" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
