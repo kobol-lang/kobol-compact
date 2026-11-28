@@ -24,7 +24,8 @@ Compact is scope, not a runtime layer.
 Language syntax and semantics come from the
 [Kobol Language Specification](https://github.com/kobol-lang/kobol/blob/main/docs/LANGUAGE_SPEC.md).
 Compact implements that SPEC for older JVMs. It does not define a second
-language. When documentation and code disagree, the SPEC is the authority.
+language. When documentation and code disagree, the linked SPEC is the
+authority. `docs/LANGUAGE_SPEC.md` is a local snapshot used by drift tests.
 
 ## Layout
 

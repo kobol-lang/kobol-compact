@@ -36,8 +36,8 @@ class GrammarKeywordSyncTest {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null) {
             for (rel in listOf(
+                "test-fixtures/kobol.tmLanguage.json",
                 "extension/syntaxes/kobol.tmLanguage.json",
-                "kobol/extension/syntaxes/kobol.tmLanguage.json",
             )) {
                 val f = File(dir, rel)
                 if (f.isFile) return f

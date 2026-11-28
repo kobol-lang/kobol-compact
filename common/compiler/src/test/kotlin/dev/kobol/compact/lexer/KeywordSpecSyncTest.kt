@@ -52,7 +52,7 @@ class KeywordSpecSyncTest {
     private fun locateSpec(): File {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null) {
-            for (rel in listOf("docs/LANGUAGE_SPEC.md", "kobol/docs/LANGUAGE_SPEC.md")) {
+            for (rel in listOf("docs/LANGUAGE_SPEC.md", "test-fixtures/LANGUAGE_SPEC.md")) {
                 val f = File(dir, rel)
                 if (f.isFile) return f
             }
