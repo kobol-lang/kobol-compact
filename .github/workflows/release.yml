@@ -1,0 +1,396 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_ROOT: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Gate the tag against the single version source, then build both targets.
+  # ---------------------------------------------------------------------------
+  preflight:
+    name: Build and verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 8, 17, and 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            17
+            21
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Check tag against kobolVersion
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          $line = Select-String -LiteralPath gradle.properties -Pattern '^kobolVersion=(.*)$' |
+            Select-Object -First 1
+          if (-not $line) { throw 'kobolVersion not found in gradle.properties' }
+          $sourceVersion = $line.Matches[0].Groups[1].Value.Trim()
+          if ($sourceVersion -ne $version) {
+            throw "Tag $tag expects version $version, but gradle.properties has $sourceVersion"
+          }
+          Write-Host "Version gate passed: $version"
+
+      - name: Build both targets
+        run: ./gradlew clean build verifyBytecode releaseArchives --console=plain --no-daemon
+
+      - name: Upload release archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-archives
+          path: build/distributions/*.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # 2. Smoke each jar on its floor JVM and on Java 21.
+  # ---------------------------------------------------------------------------
+  smoke:
+    name: Smoke kobol-${{ matrix.target }} on Java ${{ matrix.java }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: '8'
+            java: '8'
+          - target: '8'
+            java: '21'
+          - target: '17'
+            java: '17'
+          - target: '17'
+            java: '21'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK ${{ matrix.java }}
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: Download release archives
+        uses: actions/download-artifact@v8
+        with:
+          name: release-archives
+          path: dist
+
+      - name: Compile and run hello-world
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $target = '${{ matrix.target }}'
+          $zip = Join-Path $pwd "dist/kobol-$target-$version.zip"
+          if (-not (Test-Path -LiteralPath $zip)) { throw "Missing archive: $zip" }
+
+          $stage = Join-Path $pwd "smoke-$target-${{ matrix.java }}"
+          Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+          $jar = Join-Path $stage "lib/kobolc-$target.jar"
+          $out = Join-Path $stage 'out'
+          $java = Join-Path $env:JAVA_HOME 'bin/java'
+
+          $compile = & $java -jar $jar examples/hello-world.kbl -o $out 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $compile -notmatch 'compiled to') {
+            throw "Compile failed: $compile"
+          }
+
+          $run = & $java -cp "$out:$jar" HelloWorld 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $run -notmatch 'Hello, World!') {
+            throw "Run failed: $run"
+          }
+          Write-Host $run
+
+  # ---------------------------------------------------------------------------
+  # 3. Publish the release with both zip archives and checksums.
+  # ---------------------------------------------------------------------------
+  release:
+    name: Publish GitHub Release
+    needs: [preflight, smoke]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract version
+        id: version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Download release archives
+        uses: actions/download-artifact@v8
+        with:
+          name: release-archives
+          path: dist
+
+      - name: Flatten dist and write SHA256SUMS.txt
+        run: |
+          find dist -mindepth 2 -type f -exec mv -f {} dist/ \;
+          cd dist
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Kobol Compact ${{ github.ref_name }}
+          body: |
+            ## Kobol Compact ${{ github.ref_name }}
+
+            Two distributions ship from this release: `kobol-8` (Java 8 bytecode)
+            and `kobol-17` (Java 17 bytecode). Each archive contains the CLI fat
+            jar, runtime, stdlib, compiler, Gradle plugin, docs, and license texts.
+
+            **Homebrew**
+            ```bash
+            brew tap kobol-lang/tap
+            brew install kobol-8    # Java 8 bytecode
+            brew install kobol-17   # Java 17 bytecode
+            ```
+
+            **Chocolatey**
+            ```powershell
+            choco install kobol-8
+            choco install kobol-17
+            ```
+
+            **Docker**
+            ```bash
+            docker pull ghcr.io/kobol-lang/kobol-8:${{ steps.version.outputs.version }}
+            docker pull ghcr.io/kobol-lang/kobol-17:${{ steps.version.outputs.version }}
+            ```
+
+            **Direct download**
+            Download `kobol-8-${{ steps.version.outputs.version }}.zip` or
+            `kobol-17-${{ steps.version.outputs.version }}.zip` below. Both need Java on PATH.
+
+            Checksums: `SHA256SUMS.txt`.
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          draft: false
+          prerelease: false
+
+  # ---------------------------------------------------------------------------
+  # 4. Stamp and push two formulae to kobol-lang/homebrew-tap.
+  #    Needs secret: HOMEBREW_TAP_TOKEN (PAT with repo scope on the tap).
+  # ---------------------------------------------------------------------------
+  homebrew:
+    name: Bump Homebrew formulae
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download checksums
+        run: |
+          curl -fsSL -o SHA256SUMS.txt \
+            "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/SHA256SUMS.txt"
+
+      - name: Stamp version and digests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $sums = Get-Content -LiteralPath SHA256SUMS.txt -Raw
+
+          foreach ($target in @('8', '17')) {
+            $asset = "kobol-$target-$version.zip"
+            $pattern = '\s+' + [regex]::Escape($asset) + '\s*$'
+            $line = ($sums -split "`n") | Where-Object { $_ -match $pattern } | Select-Object -First 1
+            if (-not $line) { throw "$asset not found in SHA256SUMS.txt" }
+
+            $hash = (($line -split '\s+')[0]).Trim().ToLower()
+            if ($hash -notmatch '^[0-9a-f]{64}$') { throw "Bad SHA-256 for ${asset}: $hash" }
+
+            $file = "Formula/kobol-$target.rb"
+            $text = (Get-Content -LiteralPath $file -Raw)
+              .Replace('PLACEHOLDER_VERSION', $version)
+              .Replace('PLACEHOLDER_SHA256', $hash)
+            [IO.File]::WriteAllText(
+              (Join-Path $pwd $file),
+              $text,
+              (New-Object Text.UTF8Encoding($false))
+            )
+            Write-Host "Stamped $file with $hash"
+          }
+
+      - name: Push formulae to tap
+        if: env.TAP_TOKEN != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          git clone "https://x-access-token:${env:TAP_TOKEN}@github.com/kobol-lang/homebrew-tap.git" tap
+          Copy-Item 'Formula/kobol-8.rb' 'tap/Formula/kobol-8.rb' -Force
+          Copy-Item 'Formula/kobol-17.rb' 'tap/Formula/kobol-17.rb' -Force
+          cd tap
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add 'Formula/kobol-8.rb' 'Formula/kobol-17.rb'
+          if (git status --porcelain) {
+            git commit -m "kobol-compact $version"
+            git push
+          } else {
+            Write-Host 'Formulae already current; nothing to push.'
+          }
+
+      - name: Skip notice
+        if: env.TAP_TOKEN == ''
+        run: echo "HOMEBREW_TAP_TOKEN not set; formulae were stamped but not pushed."
+
+  # ---------------------------------------------------------------------------
+  # 5. Stamp, pack, and push two download-only Chocolatey packages.
+  #    Needs secret: CHOCO_API_KEY (push token from chocolatey.org).
+  # ---------------------------------------------------------------------------
+  chocolatey:
+    name: Publish Chocolatey packages
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: windows-latest
+    env:
+      CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release archives
+        uses: actions/download-artifact@v8
+        with:
+          name: release-archives
+          path: dist
+
+      - name: Stamp and pack
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ github.ref_name }}".TrimStart('v')
+
+          foreach ($target in @('8', '17')) {
+            $zip = "dist/kobol-$target-$version.zip"
+            if (-not (Test-Path -LiteralPath $zip)) { throw "Missing archive: $zip" }
+            $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+
+            $nuspec = "chocolatey/kobol-$target/kobol-$target.nuspec"
+            $text = (Get-Content -LiteralPath $nuspec -Raw) `
+              -replace '<version>.*?</version>', "<version>$version</version>"
+            Set-Content -LiteralPath $nuspec -Value $text -NoNewline
+
+            $install = "chocolatey/kobol-$target/tools/chocolateyinstall.ps1"
+            $text = (Get-Content -LiteralPath $install -Raw) `
+              -replace 'PLACEHOLDER_SHA256', $hash
+            Set-Content -LiteralPath $install -Value $text -NoNewline
+
+            choco pack $nuspec --outputdirectory dist-choco
+            if ($LASTEXITCODE -ne 0) { throw "choco pack failed for kobol-$target" }
+          }
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: choco-packages
+          path: dist-choco/*.nupkg
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Push packages
+        if: env.CHOCO_API_KEY != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -Path dist-choco -Filter '*.nupkg' | ForEach-Object {
+            choco push $_.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCO_API_KEY
+            if ($LASTEXITCODE -ne 0) { throw "choco push failed for $($_.Name)" }
+          }
+
+      - name: Skip notice
+        if: env.CHOCO_API_KEY == ''
+        run: echo "CHOCO_API_KEY not set; packages were packed but not pushed."
+
+  # ---------------------------------------------------------------------------
+  # 6. Publish two JVM images to GHCR. No native image, no OpenJ9 variant.
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Publish Docker images
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release archives
+        uses: actions/download-artifact@v8
+        with:
+          name: release-archives
+          path: dist
+
+      - name: Read version and stage archives
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+          foreach ($target in @('8', '17')) {
+            $zip = "dist/kobol-$target-$version.zip"
+            $stage = "stage/kobol-$target"
+            if (-not (Test-Path -LiteralPath $zip)) { throw "Missing archive: $zip" }
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+          }
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push kobol-8
+        uses: docker/build-push-action@v6
+        with:
+          context: stage/kobol-8
+          file: .github/docker/Dockerfile.j8
+          push: true
+          tags: |
+            ${{ env.IMAGE_ROOT }}/kobol-8:latest
+            ${{ env.IMAGE_ROOT }}/kobol-8:${{ steps.version.outputs.version }}
+
+      - name: Build and push kobol-17
+        uses: docker/build-push-action@v6
+        with:
+          context: stage/kobol-17
+          file: .github/docker/Dockerfile.j17
+          push: true
+          tags: |
+            ${{ env.IMAGE_ROOT }}/kobol-17:latest
+            ${{ env.IMAGE_ROOT }}/kobol-17:${{ steps.version.outputs.version }}

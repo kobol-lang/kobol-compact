@@ -1,0 +1,11 @@
+FROM eclipse-temurin:17-jre
+
+LABEL org.opencontainers.image.title="Kobol Compact 17" \
+      org.opencontainers.image.description="Kobol Compact CLI emitting Java 17 bytecode" \
+      org.opencontainers.image.source="https://github.com/kobol-lang/kobol-compact"
+
+COPY lib/kobolc-17.jar /opt/kobol/kobolc-17.jar
+
+WORKDIR /work
+
+ENTRYPOINT ["java", "-jar", "/opt/kobol/kobolc-17.jar"]
