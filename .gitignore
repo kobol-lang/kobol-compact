@@ -3,7 +3,7 @@
 build/
 out/
 *.class
-tutorials/
+tutorials/*
 
 # IDE and OS
 .idea/
@@ -21,3 +21,10 @@ Thumbs.db
 # Logs and local smoke output
 *.log
 smoke-*/
+
+# Internal working docs — not published
+docs/ANALYSIS.md
+docs/IMPLEMENTATION_PLAN.md
+TODO.md
+NO-COMMIT.md
+WORKLOG.md

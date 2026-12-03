@@ -54,6 +54,8 @@ class TypeChecker(
      * miss the type cache and mis-emit). Empty unless a record guard is present.
      */
     internal val resolvedGuards = IdentityHashMap<MatchPattern.GuardPattern, Expression>()
+    internal val jobProcedureNames = linkedSetOf<String>()
+    private var durableWaitAllowed = false
 
     /** Import alias (UPPERCASE) → JVM binary class path; built in [analyze] from program imports. */
     private var importAliasMap: Map<String, String> = emptyMap()
@@ -69,6 +71,7 @@ class TypeChecker(
     }
 
     fun analyze(program: Program) {
+        jobProcedureNames.clear()
         // Build the import alias map up front (UPPERCASE alias → slashed JVM path) — same construction
         // codegen uses — so CALL-expression owner resolution agrees with codegen (F14).
         importAliasMap = program.imports.associate { imp ->
@@ -92,6 +95,7 @@ class TypeChecker(
         }
         // Pass 2: check bodies
         for (proc in program.procedures) checkProcedure(proc)
+        for (workflow in program.durableWorkflows) checkDurableWorkflow(workflow)
         // Pass 2b: check test blocks
         for (test in program.tests) {
             symbols.enterScope("test:${test.name}")
@@ -255,6 +259,81 @@ class TypeChecker(
             symbols.define(Symbol.Constant(c.name, kType, "<const>", c.pos))
         }
 
+        val flowNames = mutableSetOf<String>()
+        for (flow in program.flows) {
+            if (!flowNames.add(flow.name)) {
+                error("E240", "Duplicate flow '${flow.name}'", flow.pos)
+            }
+            val symbolName = flow.name.uppercase()
+            if (symbols.resolveInCurrentScope(symbolName) != null) {
+                error(
+                    "E012",
+                    "Duplicate name '$symbolName': FLOW already declared",
+                    flow.pos,
+                )
+            } else {
+                symbols.define(Symbol.FlowSymbol(symbolName, flow, flow.pos))
+            }
+
+            val stateNames = mutableSetOf<String>()
+            val initialStates = flow.states.filter { it.initial }
+            when {
+                initialStates.isEmpty() ->
+                    error("E240", "Flow '${flow.name}' requires exactly one initial state", flow.pos)
+                initialStates.size > 1 ->
+                    error("E240", "Flow '${flow.name}' has more than one initial state", initialStates[1].pos)
+            }
+
+            for (state in flow.states) {
+                if (!stateNames.add(state.name)) {
+                    error("E241", "Duplicate state '${state.name}' in flow '${flow.name}'", state.pos)
+                }
+                if (state.initial && state.final) {
+                    error(
+                        "E241",
+                        "State '${state.name}' in flow '${flow.name}' cannot be both initial and final",
+                        state.pos,
+                    )
+                }
+            }
+            for (state in flow.states.filter { it.final }) {
+                if (initialStates.any { it.name == state.name }) {
+                    error(
+                        "E241",
+                        "State '${state.name}' in flow '${flow.name}' cannot be both initial and final",
+                        state.pos,
+                    )
+                }
+            }
+
+            val transitionKeys = mutableSetOf<Pair<String, String>>()
+            for (transition in flow.transitions) {
+                if (transition.source !in stateNames) {
+                    error(
+                        "E242",
+                        "Unknown source state '${transition.source}' in flow '${flow.name}'",
+                        transition.pos,
+                    )
+                }
+                if (transition.target !in stateNames) {
+                    error(
+                        "E242",
+                        "Unknown target state '${transition.target}' in flow '${flow.name}'",
+                        transition.pos,
+                    )
+                }
+                if (!transitionKeys.add(transition.source to transition.event)) {
+                    error(
+                        "E243",
+                        "Duplicate event '${transition.event}' from state " +
+                            "'${transition.source}' in flow '${flow.name}'",
+                        transition.pos,
+                    )
+                }
+            }
+        }
+        validateDurableWorkflows(program)
+
         // Named conditions
         for (cond in program.namedConditions) {
             if (symbols.resolveInCurrentScope(cond.name) != null) {
@@ -366,6 +445,11 @@ class TypeChecker(
             is PerformStatement  -> checkPerform(stmt)
             is CallStatement     -> checkCall(stmt)
             is AwaitStatement    -> checkAwait(stmt)
+            is StartFlowStatement -> checkStartFlow(stmt)
+            is SendEventStatement -> checkSendEvent(stmt)
+            is StartJobStatement -> checkStartJob(stmt)
+            is ScheduleJobStatement -> checkScheduleJob(stmt)
+            is WaitForEventStatement -> checkWaitForEvent(stmt)
             is IfStatement       -> {
                 val condType = checkExpr(stmt.condition)
                 if (condType != KobolType.BooleanType && condType != KobolType.UnknownType) {
@@ -967,7 +1051,183 @@ class TypeChecker(
         if (futureType !is KobolType.FutureType && futureType != KobolType.UnknownType) {
             error("E217", "AWAIT requires a FUTURE OF T variable, got $futureType", stmt.pos)
         }
-        resolveRefType(stmt.into)  // just validate the target exists
+        resolveRefType(stmt.into)
+    }
+
+    private fun checkWaitForEvent(stmt: WaitForEventStatement) {
+        val eventType = checkExpr(stmt.event)
+        if (eventType !is KobolType.TextType && eventType != KobolType.UnknownType) {
+            error("E270", "WAIT FOR EVENT expression must be TEXT, got $eventType", stmt.event.pos)
+        }
+        if (!durableWaitAllowed) {
+            error(
+                "E271",
+                "WAIT FOR EVENT is only valid in a durable workflow step",
+                stmt.pos,
+            )
+        }
+    }
+
+    private fun validateDurableWorkflows(program: Program) {
+        val workflowNames = mutableSetOf<String>()
+        for (workflow in program.durableWorkflows) {
+            if (!workflowNames.add(workflow.name.uppercase())) {
+                error("E274", "Duplicate durable workflow '${workflow.name}'", workflow.pos)
+            }
+            val stepNames = mutableSetOf<String>()
+            for (step in workflow.steps) {
+                if (!stepNames.add(step.name.uppercase())) {
+                    error(
+                        "E275",
+                        "Duplicate step '${step.name}' in durable workflow '${workflow.name}'",
+                        step.pos,
+                    )
+                }
+            }
+            val inputNames = mutableSetOf<String>()
+            for (input in workflow.inputs) {
+                if (!inputNames.add(input.name)) {
+                    error(
+                        "E277",
+                        "Duplicate input '${input.name}' in durable workflow '${workflow.name}'",
+                        input.pos,
+                    )
+                }
+                if (toKobolType(input.type) !is KobolType.TextType) {
+                    error(
+                        "E278",
+                        "Durable workflow input '${input.name}' must be TEXT",
+                        input.pos,
+                    )
+                }
+            }
+            if (workflow.initialStep == null) {
+                error("E272", "Durable workflow '${workflow.name}' has no initial step", workflow.pos)
+            } else if (workflow.initialStep.uppercase() !in stepNames) {
+                error(
+                    "E273",
+                    "Unknown initial step '${workflow.initialStep}' in durable workflow '${workflow.name}'",
+                    workflow.pos,
+                )
+            }
+            for (step in workflow.steps) {
+                if (step.body.singleOrNull() !is WaitForEventStatement) {
+                    error(
+                        "E276",
+                        "Durable workflow step '${step.name}' must contain one final WAIT FOR EVENT",
+                        step.pos,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun checkDurableWorkflow(workflow: DurableWorkflowDecl) {
+        for (step in workflow.steps) {
+            symbols.enterScope("workflow:${workflow.name}:${step.name}")
+            for (input in workflow.inputs) {
+                symbols.define(
+                    Symbol.Variable(
+                        input.name,
+                        toKobolType(input.type),
+                        mutable = false,
+                        pos = input.pos,
+                    ),
+                )
+            }
+            durableWaitAllowed = true
+            try {
+                checkBlock(step.body, null)
+            } finally {
+                durableWaitAllowed = false
+                symbols.exitScope()
+            }
+        }
+    }
+
+    private fun checkStartFlow(stmt: StartFlowStatement) {
+        val symbol = symbols.resolve(stmt.flowName.uppercase())
+        if (symbol !is Symbol.FlowSymbol) {
+            error("E250", "Unknown flow '${stmt.flowName}' in START FLOW", stmt.pos)
+        }
+        checkFlowRuntime(checkExpr(stmt.runtime), stmt.pos)
+        stmt.giving?.let { giving ->
+            val type = resolveRefType(giving)
+            if (type !is KobolType.JavaObjectType || !isFlowRuntime(type.ownerName)) {
+                error("E251", "START FLOW GIVING target must be a FlowRuntime", giving.pos)
+            }
+        }
+    }
+
+    private fun checkSendEvent(stmt: SendEventStatement) {
+        val eventType = checkExpr(stmt.event)
+        if (eventType !is KobolType.TextType && eventType != KobolType.UnknownType) {
+            error("E252", "SEND EVENT expression must be TEXT, got $eventType", stmt.event.pos)
+        }
+        checkFlowRuntime(checkExpr(stmt.target), stmt.pos)
+        stmt.giving?.let { giving ->
+            val type = resolveRefType(giving)
+            if (!type.isAssignableTo(KobolType.BooleanType)) {
+                error("E253", "SEND EVENT GIVING target must be BOOLEAN", giving.pos)
+            }
+        }
+    }
+
+    private fun checkFlowRuntime(type: KobolType, pos: SourcePosition) {
+        if (type == KobolType.UnknownType) return
+        if (type !is KobolType.JavaObjectType || !isFlowRuntime(type.ownerName)) {
+            error("E251", "Expected FlowRuntime, got $type", pos)
+        }
+    }
+
+    private fun isFlowRuntime(ownerName: String?): Boolean {
+        if (ownerName == null) return false
+        val owner = resolveInteropOwner(ownerName.split("."), importAliasMap)
+        return interopResolver?.isSubtype(owner, "dev/kobol/flow/FlowRuntime") == true
+    }
+
+    private fun checkStartJob(stmt: StartJobStatement) {
+        checkJobProcedure(stmt.procedureName, stmt.pos)
+        checkJobRuntime(checkExpr(stmt.runtime), stmt.pos)
+    }
+
+    private fun checkScheduleJob(stmt: ScheduleJobStatement) {
+        checkJobProcedure(stmt.procedureName, stmt.pos)
+        checkJobRuntime(checkExpr(stmt.runtime), stmt.pos)
+        val scheduleType = checkExpr(stmt.schedule)
+        if (scheduleType !is KobolType.TextType && scheduleType != KobolType.UnknownType) {
+            error("E263", "SCHEDULE EVERY expression must be TEXT, got $scheduleType", stmt.schedule.pos)
+        }
+    }
+
+    private fun checkJobProcedure(name: String, pos: SourcePosition) {
+        val symbol = symbols.resolve(name.uppercase())
+        if (symbol !is Symbol.ProcedureSymbol) {
+            error("E260", "Unknown procedure '$name' in job statement", pos)
+            return
+        }
+        if (symbol.isAsync || symbol.params.isNotEmpty() || symbol.returnType != null) {
+            error(
+                "E261",
+                "Job procedure '$name' must be synchronous, take no parameters, and return no value",
+                pos,
+            )
+            return
+        }
+        jobProcedureNames.add(symbol.name)
+    }
+
+    private fun checkJobRuntime(type: KobolType, pos: SourcePosition) {
+        if (type == KobolType.UnknownType) return
+        if (type !is KobolType.JavaObjectType || !isJobRuntime(type.ownerName)) {
+            error("E262", "Expected JobRuntime, got $type", pos)
+        }
+    }
+
+    private fun isJobRuntime(ownerName: String?): Boolean {
+        if (ownerName == null) return false
+        val owner = resolveInteropOwner(ownerName.split("."), importAliasMap)
+        return interopResolver?.isSubtype(owner, "dev/kobol/flow/JobRuntime") == true
     }
 
     private fun checkCall(stmt: CallStatement) {
@@ -1414,6 +1674,7 @@ class TypeChecker(
         is Symbol.RecordSymbol    -> KobolType.RecordRefType(sym.name)
         is Symbol.VariantSymbol   -> KobolType.VariantRefType(sym.name)
         is Symbol.NamedCondition  -> KobolType.BooleanType
+        is Symbol.FlowSymbol      -> KobolType.JavaObjectType("dev.kobol.flow.FlowDefinition")
     }
 
     /**

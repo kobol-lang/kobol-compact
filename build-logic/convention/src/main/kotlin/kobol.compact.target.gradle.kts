@@ -4,9 +4,9 @@ plugins {
 
 val targetId = if (project.path.startsWith(":targets:j8")) "8" else "17"
 val jvmNumber = if (targetId == "8") 8 else 17
-val javalinVersion = if (targetId == "8") "4.6.8" else "7.2.2"
-val lsp4jVersion = if (targetId == "8") "0.20.1" else "0.23.1"
-val h2Version = if (targetId == "8") "1.4.200" else "2.2.224"
+val javalinVersion = if (targetId == "8") "4.6.8" else "7.3.0"
+val lsp4jVersion = if (targetId == "8") "0.20.1" else "1.0.0"
+val h2Version = if (targetId == "8") "1.4.200" else "2.5.252"
 val defaultHttpTransport = if (targetId == "8") "jdk" else "java11"
 val patchMarker = if (targetId == "8") "PATCH" else "none"
 

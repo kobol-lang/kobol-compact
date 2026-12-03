@@ -23,9 +23,8 @@ import java.util.zip.ZipEntry
  *  2. Compile each file into [ProjectDescriptor.classesDir]
  *  3. Optionally assemble a fat-jar into [ProjectDescriptor.libsDir]
  *
- * Dependency resolution (Maven coordinates in kobol.toml) is delegated to
- * Gradle when a `build.gradle.kts` is present.  Without Gradle the classpath
- * is assembled from local `.jar` files under `lib/` and `build/libs/` only.
+ * Maven coordinates in `kobol.toml` resolve to a transitive, JVM-compatible
+ * classpath under `lib/`.
  */
 object ProjectBuilder {
 
@@ -37,8 +36,8 @@ object ProjectBuilder {
             return false
         }
 
-        // Resolve Maven dependencies declared in kobol.toml before compiling
-        resolveDependencies(descriptor)
+        // Resolve Maven dependencies declared in kobol.toml before compiling.
+        if (!resolveDependencies(descriptor)) return false
         // Feed the resolved deps to the COMPILE-TIME interop resolver (E2/F27) so a CALL/NEW
         // against a user dep links to the dep's real signatures, not a Kobol-side guess.
         dev.kobol.compact.KobolHome.interopClasspath = libJars()
@@ -204,56 +203,15 @@ object ProjectBuilder {
         return process.waitFor()
     }
 
-    /**
-     * Resolve Maven dependencies declared in [descriptor].dependencies.
-     *
-     * Resolution order:
-     *   1. Already present in `lib/` → skip.
-     *   2. Cached in `~/.kobol<target>/cache/` → copy to `lib/`.
-     *   3. Download from Maven Central → cache → copy to `lib/`.
-     *
-     * URL pattern: https://repo1.maven.org/maven2/{group}/{artifact}/{version}/{artifact}-{version}.jar
-     */
-    private fun resolveDependencies(descriptor: ProjectDescriptor) {
-        if (descriptor.dependencies.isEmpty()) return
-        val cacheDir = File(System.getProperty("user.home"), ".kobol/cache")
-        val libDir   = File("lib")
-        cacheDir.mkdirs()
-        libDir.mkdirs()
-
-        for ((coord, version) in descriptor.dependencies) {
-            val parts = coord.split(":")
-            if (parts.size < 2) { System.err.println("${BuildInfo.CLI}: invalid dependency '$coord' — expected group:artifact"); continue }
-            val group    = parts[0]
-            val artifact = parts[1]
-            val jarName  = "$artifact-$version.jar"
-            val inLib    = File(libDir, jarName)
-
-            if (inLib.exists()) continue   // already resolved
-
-            val cached = File(cacheDir, jarName)
-            if (!cached.exists()) {
-                val groupPath = group.replace('.', '/')
-                val url = "https://repo1.maven.org/maven2/$groupPath/$artifact/$version/$jarName"
-                print("${BuildInfo.CLI}: downloading $coord:$version ...")
-                System.out.flush()
-                try {
-                    java.net.URI(url).toURL().openStream().use { input ->
-                        cached.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    println(" done")
-                } catch (e: Exception) {
-                    println()
-                    System.err.println("${BuildInfo.CLI}: failed to download $coord:$version from $url — ${e.message}")
-                    System.err.println("${BuildInfo.CLI}: place $jarName manually in lib/ to proceed")
-                    continue
-                }
-            }
-
-            cached.copyTo(inLib, overwrite = false)
-            println("${BuildInfo.CLI}: resolved $coord:$version → lib/$jarName")
+    private fun resolveDependencies(descriptor: ProjectDescriptor): Boolean =
+        try {
+            val artifacts = DependencyResolver(descriptor).resolve()
+            verifyLockedArtifacts(artifacts)
+            true
+        } catch (e: DependencyResolutionException) {
+            System.err.println("${BuildInfo.CLI}: dependency resolution failed — ${e.message}")
+            false
         }
-    }
 
     /**
      * Compile and run all test files found in [ProjectDescriptor.testDir].
@@ -336,7 +294,8 @@ object ProjectBuilder {
         val runtimeCp = dev.kobol.compact.KobolHome.runtimeClasspath()
         if (runtimeCp.isEmpty()) { System.err.println(dev.kobol.compact.KobolHome.missingRuntimeMessage); return classNames.size }
 
-        val cp = (classDirs.map { it.absolutePath } + runtimeCp).joinToString(File.pathSeparator)
+        val cp = (classDirs.map { it.absolutePath } + runtimeCp + libJars())
+            .joinToString(File.pathSeparator)
         val javaArgs = listOf("java", "-cp", cp, "dev.kobol.compact.runtime.KobolTestRunner") + classNames
         return ProcessBuilder(javaArgs).inheritIO().start().waitFor()
     }
@@ -731,23 +690,22 @@ object ProjectBuilder {
         // Parse existing lock so we only re-resolve what's missing/changed
         val existing = if (lockFile.exists()) parseLock(lockFile.readText()) else emptyMap()
 
-        if (!update && existing.keys.containsAll(descriptor.dependencies.keys)) {
+        if (!update &&
+            lockFile.exists() &&
+            lockFile.readText().lineSequence().any { it.contains("resolver = transitive-v1") } &&
+            existing.keys.containsAll(descriptor.dependencies.keys)
+        ) {
             println("${BuildInfo.CLI}: kobol.lock is up-to-date (use --update to force refresh)")
             return
         }
 
-        val resolved = mutableMapOf<String, LockEntry>()
-
-        for ((coord, version) in descriptor.dependencies) {
-            val key = "$coord:$version"
-            if (!update && existing.containsKey(coord)) {
-                resolved[coord] = existing.getValue(coord)
-                continue
+        val resolved = try {
+            DependencyResolver(descriptor).resolve().associate { artifact ->
+                artifact.coordinate to LockEntry(artifact.version, artifact.sha256)
             }
-
-            // Attempt to resolve via the local Maven cache first, then central
-            val sha256 = resolveChecksum(coord, version)
-            resolved[coord] = LockEntry(version = version, sha256 = sha256 ?: "unresolved")
+        } catch (e: DependencyResolutionException) {
+            System.err.println("${BuildInfo.CLI}: lock failed — ${e.message}")
+            return
         }
 
         writeLock(lockFile, resolved)
@@ -781,6 +739,7 @@ object ProjectBuilder {
     private fun writeLock(file: File, entries: Map<String, LockEntry>) {
         val sb = StringBuilder()
         sb.appendLine("# kobol.lock — generated by 'kobol lock'")
+        sb.appendLine("# resolver = transitive-v1")
         sb.appendLine("# DO NOT edit manually. Commit this file to source control.")
         sb.appendLine()
         sb.appendLine("[resolved]")
@@ -790,43 +749,18 @@ object ProjectBuilder {
         file.writeText(sb.toString())
     }
 
-    /**
-     * Looks up the SHA-256 of the primary jar for a Maven coordinate.
-     *
-     * Resolution order:
-     *  1. Local Maven repository cache  (~/.m2/repository)
-     *  2. Maven Central SHA-1 API (converted to match — we fetch the .sha256 file)
-     *
-     * Returns null when the artifact cannot be located in either location.
-     */
-    private fun resolveChecksum(coord: String, version: String): String? {
-        val parts = coord.split(":")
-        if (parts.size < 2) return null
-        val (group, artifact) = parts
-        val groupPath = group.replace('.', '/')
-        val jarName   = "$artifact-$version.jar"
-
-        // 1. Local Maven cache
-        val localRepo = File(System.getProperty("user.home"), ".m2/repository")
-        val localJar  = File(localRepo, "$groupPath/$artifact/$version/$jarName")
-        if (localJar.exists()) {
-            return sha256Hex(localJar.readBytes())
+    private fun verifyLockedArtifacts(artifacts: List<DependencyResolver.Artifact>) {
+        val lockFile = File("kobol.lock")
+        if (!lockFile.exists()) return
+        val lock = parseLock(lockFile.readText())
+        for (artifact in artifacts) {
+            val expected = lock[artifact.coordinate] ?: continue
+            if (expected.version != artifact.version || expected.sha256 != artifact.sha256) {
+                throw DependencyResolutionException(
+                    "Lock mismatch for ${artifact.coordinate}. Run '${BuildInfo.CLI} lock --update'."
+                )
+            }
         }
-
-        // 2. Maven Central — fetch pre-computed .sha256 file
-        return try {
-            val sha256Url = "https://repo1.maven.org/maven2/$groupPath/$artifact/$version/$jarName.sha256"
-            val content   = java.net.URI(sha256Url).toURL().readText().trim()
-            // The file contains just the hex digest
-            if (content.length == 64 && content.all { it.isLetterOrDigit() }) content else null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun sha256Hex(bytes: ByteArray): String {
-        val md = java.security.MessageDigest.getInstance("SHA-256")
-        return md.digest(bytes).joinToString("") { "%02x".format(it) }
     }
 }
 

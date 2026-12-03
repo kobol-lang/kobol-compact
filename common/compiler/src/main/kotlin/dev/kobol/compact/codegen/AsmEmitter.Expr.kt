@@ -817,6 +817,19 @@ internal fun AsmEmitter.emitPipeline(ctx: MethodContext, expr: PipelineExpr) {
 internal fun AsmEmitter.loadRef(ctx: MethodContext, ref: Reference) {
         val mv   = ctx.mv
         val name = ref.parts[0]
+        if (ref.parts.size == 1 && name in workflowInputNames) {
+            mv.visitVarInsn(ALOAD, 0)
+            mv.visitLdcInsn(name)
+            mv.visitLdcInsn("")
+            mv.visitMethodInsn(
+                INVOKEVIRTUAL,
+                "dev/kobol/flow/WorkflowContext",
+                "value",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                false,
+            )
+            return
+        }
         // Named condition intercept
         val namedCond = namedConditions[name]
         if (namedCond != null && ref.parts.size == 1) {

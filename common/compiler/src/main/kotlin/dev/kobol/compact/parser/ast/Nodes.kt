@@ -24,6 +24,8 @@ data class Program(
     val namedConditions: List<NamedConditionDecl> = emptyList(),
     val moduleDecl: ModuleDecl? = null,
     val tableTests: List<TableTestDecl> = emptyList(),
+    val flows: List<FlowDecl> = emptyList(),
+    val durableWorkflows: List<DurableWorkflowDecl> = emptyList(),
     /** PROGRAM name in original source case (e.g. "DataTypes"); [name] is UPPERCASE. */
     val rawName: String = name,
 )
@@ -122,6 +124,47 @@ data class TableTestDecl(
 data class TypeAliasDecl(
     val name: String,
     val target: TypeSpec,
+    val pos: SourcePosition,
+)
+
+// =============================================================================
+//  Flow declarations
+// =============================================================================
+
+data class FlowDecl(
+    val name: String,
+    val initialState: String?,
+    val states: List<FlowStateDecl>,
+    val transitions: List<FlowTransitionDecl>,
+    val pos: SourcePosition,
+)
+
+data class FlowStateDecl(
+    val name: String,
+    val initial: Boolean,
+    val final: Boolean,
+    val pos: SourcePosition,
+)
+
+data class FlowTransitionDecl(
+    val event: String,
+    val source: String,
+    val target: String,
+    val pos: SourcePosition,
+)
+
+data class DurableWorkflowDecl(
+    val name: String,
+    val version: String,
+    val inputs: List<FieldDecl>,
+    val initialStep: String?,
+    val steps: List<DurableWorkflowStep>,
+    val pos: SourcePosition,
+)
+
+data class DurableWorkflowStep(
+    val name: String,
+    val body: List<Statement>,
     val pos: SourcePosition,
 )
 
@@ -333,6 +376,38 @@ data class PerformStatement(
 data class AwaitStatement(
     val future: Reference,
     val into: Reference,
+    override val pos: SourcePosition,
+) : Statement()
+
+data class StartFlowStatement(
+    val flowName: String,
+    val runtime: Expression,
+    val giving: Reference?,
+    override val pos: SourcePosition,
+) : Statement()
+
+data class SendEventStatement(
+    val event: Expression,
+    val target: Expression,
+    val giving: Reference?,
+    override val pos: SourcePosition,
+) : Statement()
+
+data class StartJobStatement(
+    val procedureName: String,
+    val runtime: Expression,
+    override val pos: SourcePosition,
+) : Statement()
+
+data class ScheduleJobStatement(
+    val procedureName: String,
+    val runtime: Expression,
+    val schedule: Expression,
+    override val pos: SourcePosition,
+) : Statement()
+
+data class WaitForEventStatement(
+    val event: Expression,
     override val pos: SourcePosition,
 ) : Statement()
 

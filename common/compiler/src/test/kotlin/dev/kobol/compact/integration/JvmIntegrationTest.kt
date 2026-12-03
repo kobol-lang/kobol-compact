@@ -75,6 +75,302 @@ class JvmIntegrationTest {
         }
     }
 
+    @Test fun `DEFINE FLOW lowers to immutable kobol flow definition`() {
+        val source = File(outDir, "FlowProgram.kbl").apply {
+            writeText("""
+                PROGRAM FlowProgram
+                DEFINE FLOW "Order":
+                  INITIAL STATE "New"
+                  STATE "Paid"
+                  FINAL STATE "Done"
+                  ON "Pay" FROM "New" TO "Paid"
+                  ON "Ship" FROM "Paid" TO "Done"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent())
+        }
+
+        assertTrue(compileFile(source, CompilerOptions(source, outDir), ModuleRegistry()))
+
+        URLClassLoader(
+            arrayOf(outDir.toURI().toURL()),
+            Thread.currentThread().contextClassLoader,
+        ).use { loader ->
+            val program = loader.loadClass("FlowProgram")
+            val field = program.declaredFields.single {
+                it.type.name == "dev.kobol.flow.FlowDefinition"
+            }
+            field.isAccessible = true
+            val definition = field.get(null)
+
+            assertEquals(
+                "Order",
+                definition.javaClass.getMethod("getName").invoke(definition),
+            )
+            assertEquals(
+                "New",
+                definition.javaClass.getMethod("getInitialState").invoke(definition),
+            )
+            assertEquals(
+                listOf("New", "Paid", "Done"),
+                definition.javaClass.getMethod("getStates").invoke(definition),
+            )
+            assertEquals(
+                listOf("Done"),
+                definition.javaClass.getMethod("getFinalStates").invoke(definition),
+            )
+            assertEquals(
+                2,
+                (definition.javaClass.getMethod("getTransitions").invoke(definition) as List<*>).size,
+            )
+        }
+    }
+
+    @Test fun `DEFINE FLOW appears in generated Java source`() {
+        val source = File(outDir, "FlowSource.kbl").apply {
+            writeText("""
+                PROGRAM FlowSource
+                DEFINE FLOW "Order":
+                  INITIAL STATE "New"
+                  FINAL STATE "Done"
+                  ON "Finish" FROM "New" TO "Done"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent())
+        }
+
+        assertTrue(
+            compileFile(
+                source,
+                CompilerOptions(source, outDir, javaSource = true),
+                ModuleRegistry(),
+            ),
+        )
+
+        val generated = File(outDir, "FlowSource.java").readText()
+        assertTrue(
+            generated.contains(
+                "dev.kobol.flow.KobolFlow.flow(\"Order\")" +
+                    ".initial(\"New\").finalState(\"Done\")" +
+                    ".on(\"New\", \"Finish\", \"Done\").build()",
+            ),
+        )
+    }
+
+    @Test fun `START FLOW and SEND EVENT execute through FlowRuntime`() {
+        val output = compileAndRun("""
+            PROGRAM Flowrun
+            IMPORT dev.kobol.flow.LocalFlowRuntime
+            DEFINE FLOW "Order":
+              INITIAL STATE "New"
+              STATE "Paid"
+              FINAL STATE "Done"
+              ON "Pay" FROM "New" TO "Paid"
+              ON "Ship" FROM "Paid" TO "Done"
+            END-FLOW
+            DATA:
+              runtime : LocalFlowRuntime = NEW LocalFlowRuntime
+              accepted : BOOLEAN = FALSE
+            PROCEDURE Main:
+              START FLOW "Order" USING runtime GIVING runtime
+              SEND EVENT "Pay" TO runtime GIVING accepted
+              DISPLAY accepted
+              SEND EVENT "Ship" TO runtime GIVING accepted
+              DISPLAY accepted
+              LET state = CALL runtime.currentState
+              DISPLAY state
+            END-PROCEDURE
+        """.trimIndent(), "Flowrun")
+
+        assertEquals("true\ntrue\nDone\n", output.replace("\r\n", "\n"))
+    }
+
+    @Test fun `WAIT FOR EVENT lowers to typed workflow decision`() {
+        val source = File(outDir, "DurableWait.kbl").apply {
+            writeText("""
+                PROGRAM DurableWait
+                DEFINE DURABLE WORKFLOW "Order" VERSION "1":
+                  INPUT:
+                    event-name : TEXT
+                  INITIAL STEP "New"
+                  STEP "New":
+                    WAIT FOR EVENT event-name
+                END-WORKFLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent())
+        }
+
+        assertTrue(
+            compileFile(
+                source,
+                CompilerOptions(source, outDir),
+                ModuleRegistry(),
+            ),
+        )
+
+        URLClassLoader(
+            arrayOf(outDir.toURI().toURL()),
+            Thread.currentThread().contextClassLoader,
+        ).use { loader ->
+            val cls = loader.loadClass("DurableWait")
+            val field = cls.getDeclaredField("__WORKFLOW_0").apply { isAccessible = true }
+            val definition = field.get(null)
+            val handler = definition.javaClass.getMethod("getHandler").invoke(definition)
+            val contextClass = loader.loadClass("dev.kobol.flow.WorkflowContext")
+            val context = contextClass
+                .getConstructor(String::class.java, String::class.java, Map::class.java)
+                .newInstance(
+                    "Order",
+                    "execution-1",
+                    mapOf("EVENT-NAME" to "Packed"),
+                )
+            val execute = handler.javaClass.getMethod(
+                "execute",
+                contextClass,
+                String::class.java,
+            ).apply { isAccessible = true }
+            val decision = execute.invoke(handler, context, "New")
+            assertEquals(
+                "WAIT",
+                decision.javaClass.getMethod("getKind").invoke(decision).toString(),
+            )
+            assertEquals(
+                "Packed",
+                decision.javaClass.getMethod("getValue").invoke(decision),
+            )
+        }
+    }
+
+    @Test fun `WAIT FOR EVENT appears in generated Java source`() {
+        val source = File(outDir, "DurableWaitSource.kbl").apply {
+            writeText("""
+                PROGRAM DurableWaitSource
+                DEFINE DURABLE WORKFLOW "Order" VERSION "1":
+                  INPUT:
+                    event-name : TEXT
+                  INITIAL STEP "New"
+                  STEP "New":
+                    WAIT FOR EVENT event-name
+                END-WORKFLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent())
+        }
+
+        assertTrue(
+            compileFile(
+                source,
+                CompilerOptions(source, outDir, javaSource = true),
+                ModuleRegistry(),
+            ),
+        )
+
+        val generated = File(outDir, "DurableWaitSource.java").readText()
+        assertTrue(
+            generated.contains(
+                "return dev.kobol.flow.WorkflowDecision.waitFor(" +
+                    "context.value(\"EVENT-NAME\", \"\"));",
+            ),
+        )
+    }
+
+    @Test fun `START FLOW and SEND EVENT appear in generated Java source`() {
+        val source = File(outDir, "FlowSourceRuntime.kbl").apply {
+            writeText("""
+                PROGRAM FlowSourceRuntime
+                IMPORT dev.kobol.flow.LocalFlowRuntime
+                DEFINE FLOW "Order":
+                  INITIAL STATE "New"
+                  FINAL STATE "Done"
+                  ON "Finish" FROM "New" TO "Done"
+                END-FLOW
+                DATA:
+                  runtime : LocalFlowRuntime = NEW LocalFlowRuntime
+                  accepted : BOOLEAN = FALSE
+                PROCEDURE Main:
+                  START FLOW "Order" USING runtime
+                  SEND EVENT "Finish" TO runtime GIVING accepted
+                END-PROCEDURE
+            """.trimIndent())
+        }
+
+        assertTrue(
+            compileFile(
+                source,
+                CompilerOptions(source, outDir, javaSource = true),
+                ModuleRegistry(),
+            ),
+        )
+
+        val generated = File(outDir, "FlowSourceRuntime.java").readText()
+        assertTrue(generated.contains(".start(__FLOW_0);"))
+        assertTrue(
+            generated.contains(
+                "accepted = ((dev.kobol.flow.FlowRuntime) runtime).send(\"Finish\");",
+            ),
+        )
+    }
+
+    @Test fun `START JOB and SCHEDULE JOB execute without captured state`() {
+        val output = compileAndRun("""
+            PROGRAM Jobrun
+            IMPORT dev.kobol.flow.LocalJobRuntime
+            DATA:
+              runtime : LocalJobRuntime = NEW LocalJobRuntime
+              runs : INTEGER = 0
+            PROCEDURE Nightly:
+              ADD 1 TO runs
+            END-PROCEDURE
+            PROCEDURE Main:
+              START JOB "Nightly" USING runtime
+              SCHEDULE JOB "Nightly" USING runtime EVERY "0 2 * * *"
+              DISPLAY runs
+              LET schedule = CALL runtime.getLastSchedule
+              DISPLAY schedule
+            END-PROCEDURE
+        """.trimIndent(), "Jobrun")
+
+        assertEquals("1\n0 2 * * *\n", output.replace("\r\n", "\n"))
+    }
+
+    @Test fun `START JOB and SCHEDULE JOB appear in generated Java source`() {
+        val source = File(outDir, "JobSource.kbl").apply {
+            writeText("""
+                PROGRAM JobSource
+                IMPORT dev.kobol.flow.LocalJobRuntime
+                DATA:
+                  runtime : LocalJobRuntime = NEW LocalJobRuntime
+                PROCEDURE Nightly:
+                  DISPLAY "nightly"
+                END-PROCEDURE
+                PROCEDURE Main:
+                  START JOB "Nightly" USING runtime
+                  SCHEDULE JOB "Nightly" USING runtime EVERY "0 2 * * *"
+                END-PROCEDURE
+            """.trimIndent())
+        }
+
+        assertTrue(
+            compileFile(
+                source,
+                CompilerOptions(source, outDir, javaSource = true),
+                ModuleRegistry(),
+            ),
+        )
+        val generated = File(outDir, "JobSource.java").readText()
+        assertTrue(generated.contains("new dev.kobol.flow.JobDefinition(\"NIGHTLY\""))
+        assertTrue(generated.contains(".submit(__JOB_0);"))
+        assertTrue(generated.contains(".schedule(__JOB_0, \"0 2 * * *\");"))
+    }
+
+
     // -------------------------------------------------------------------------
     // Core statements
     // -------------------------------------------------------------------------

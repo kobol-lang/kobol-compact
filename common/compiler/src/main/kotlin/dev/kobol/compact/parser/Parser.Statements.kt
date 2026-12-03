@@ -2,6 +2,7 @@ package dev.kobol.compact.parser
 
 import dev.kobol.compact.parser.ast.*
 import dev.kobol.compact.lexer.Token
+import dev.kobol.compact.lexer.SourcePosition
 import dev.kobol.compact.lexer.TokenType
 import dev.kobol.compact.lexer.TokenType.*
 
@@ -13,6 +14,59 @@ internal fun Parser.parseAwaitStatement(): AwaitStatement {
         val into = parseReference()
         return AwaitStatement(future, into, p)
     }
+
+internal fun Parser.parseWaitForEventStatement(): WaitForEventStatement {
+    val p = currentPos()
+    expect(WAIT, "Expected WAIT")
+    expect(FOR, "Expected FOR after WAIT")
+    expectKeyword("EVENT", "Expected EVENT after WAIT FOR")
+    return WaitForEventStatement(parseExpression(), p)
+}
+
+internal fun Parser.parseStartFlowStatement(): Statement {
+    val p = currentPos()
+    expectKeyword("START", "Expected START")
+    return when {
+        peek().value == "FLOW" -> {
+            advance()
+            val flowName = expectString("Expected flow name after START FLOW")
+            expect(USING, "Expected USING after flow name")
+            val runtime = parseExpression()
+            val giving = if (match(GIVING)) parseReference() else null
+            StartFlowStatement(flowName, runtime, giving, p)
+        }
+        else -> parseStartJobTail(p)
+    }
+}
+
+internal fun Parser.parseStartJobTail(p: SourcePosition): StartJobStatement {
+    expectKeyword("JOB", "Expected JOB after START")
+    val procedureName = expectString("Expected procedure name after START JOB")
+    expect(USING, "Expected USING after job name")
+    return StartJobStatement(procedureName, parseExpression(), p)
+}
+
+internal fun Parser.parseScheduleJobStatement(): ScheduleJobStatement {
+    val p = currentPos()
+    expectKeyword("SCHEDULE", "Expected SCHEDULE")
+    expectKeyword("JOB", "Expected JOB after SCHEDULE")
+    val procedureName = expectString("Expected procedure name after SCHEDULE JOB")
+    expect(USING, "Expected USING after job name")
+    val runtime = parseExpression()
+    expectKeyword("EVERY", "Expected EVERY after job runtime")
+    return ScheduleJobStatement(procedureName, runtime, parseExpression(), p)
+}
+
+internal fun Parser.parseSendEventStatement(): SendEventStatement {
+    val p = currentPos()
+    expectKeyword("SEND", "Expected SEND")
+    expectKeyword("EVENT", "Expected EVENT after SEND")
+    val event = parseExpression()
+    expect(TO, "Expected TO after event expression")
+    val target = parseExpression()
+    val giving = if (match(GIVING)) parseReference() else null
+    return SendEventStatement(event, target, giving, p)
+}
 
     // -------------------------------------------------------------------------
     // SLEEP amount MILLISECONDS | SECONDS | MINUTES
@@ -262,6 +316,7 @@ internal fun Parser.parseDisplayStatement(): Statement {
     /** True when the current token can start a DISPLAY argument but is NOT a statement keyword. */
 internal fun Parser.isDisplayExpressionStart(): Boolean {
         val t = peek().type
+        if (t == IDENTIFIER && peek().value in setOf("START", "SEND", "SCHEDULE")) return false
         return t == IDENTIFIER || t == STRING_LIT || t == INTEGER_LIT ||
                t == DECIMAL_LIT || t == TRUE || t == FALSE || t == LPAREN || t == MINUS
     }

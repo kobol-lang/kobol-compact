@@ -1165,6 +1165,149 @@ class ParserTest {
         assertEquals("RATE", p.typeAliases[0].name)
     }
 
+    @Test fun `DEFINE FLOW builds typed declaration AST`() {
+        val p = parse("""
+            PROGRAM Orders
+            DEFINE FLOW "Order":
+              INITIAL STATE "New"
+              STATE "Paid"
+              FINAL STATE "Done"
+              ON "Pay" FROM "New" TO "Paid"
+              ON "Ship" FROM "Paid" TO "Done"
+            END-FLOW
+            PROCEDURE Main:
+              STOP RUN
+            END-PROCEDURE
+        """.trimIndent())
+
+        assertEquals(1, p.flows.size)
+        val flow = p.flows.single()
+        assertEquals("Order", flow.name)
+        assertEquals("New", flow.initialState)
+        assertEquals(
+            listOf("New", "Paid", "Done"),
+            flow.states.map { it.name },
+        )
+        assertTrue(flow.states.first().initial)
+        assertTrue(flow.states.last().final)
+        assertEquals(
+            listOf("Pay", "Ship"),
+            flow.transitions.map { it.event },
+        )
+    }
+
+    @Test fun `DEFINE FLOW remains separate from AWAIT future syntax`() {
+        val p = parse("""
+            PROGRAM Mixed
+            DEFINE FLOW "Order":
+              INITIAL STATE "New"
+              FINAL STATE "Done"
+              ON "Finish" FROM "New" TO "Done"
+            END-FLOW
+            DATA:
+              pending : FUTURE OF TEXT
+              result : TEXT
+            PROCEDURE Main:
+              AWAIT pending INTO result
+            END-PROCEDURE
+        """.trimIndent())
+
+        assertEquals(1, p.flows.size)
+        assertTrue(p.procedures.single().body.single() is AwaitStatement)
+    }
+
+    @Test fun `START FLOW and SEND EVENT parse as typed statements`() {
+        val p = parse("""
+            PROGRAM Runtime
+            DEFINE FLOW "Order":
+              INITIAL STATE "New"
+              FINAL STATE "Done"
+              ON "Finish" FROM "New" TO "Done"
+            END-FLOW
+            PROCEDURE Main:
+              START FLOW "Order" USING runtime GIVING runtime
+              SEND EVENT "Finish" TO runtime GIVING accepted
+            END-PROCEDURE
+        """.trimIndent())
+
+        val start = assertIs<StartFlowStatement>(p.procedures.single().body[0])
+        assertEquals("Order", start.flowName)
+        assertEquals(listOf("RUNTIME"), start.giving?.parts)
+
+        val send = assertIs<SendEventStatement>(p.procedures.single().body[1])
+        assertEquals(listOf("ACCEPTED"), send.giving?.parts)
+    }
+
+    @Test fun `DEFINE DURABLE WORKFLOW parses WAIT FOR EVENT step`() {
+        val p = parse("""
+            PROGRAM Durable
+            DEFINE DURABLE WORKFLOW "Order" VERSION "1":
+              INPUT:
+                order-id : TEXT
+              INITIAL STEP "New"
+
+              STEP "New":
+                WAIT FOR EVENT "Packed"
+            END-WORKFLOW
+            PROCEDURE Main:
+              STOP RUN
+            END-PROCEDURE
+        """.trimIndent())
+
+        val workflow = p.durableWorkflows.single()
+        assertEquals("Order", workflow.name)
+        assertEquals("1", workflow.version)
+        assertEquals("ORDER-ID", workflow.inputs.single().name)
+        assertEquals("New", workflow.initialStep)
+        val wait = assertIs<WaitForEventStatement>(workflow.steps.single().body.single())
+        assertEquals("Packed", (wait.event as Literal).value)
+    }
+
+    @Test fun `START JOB and SCHEDULE JOB parse as typed statements`() {
+        val p = parse("""
+            PROGRAM Jobs
+            PROCEDURE Main:
+              START JOB "Nightly" USING runtime
+              SCHEDULE JOB "Nightly" USING runtime EVERY "0 2 * * *"
+            END-PROCEDURE
+        """.trimIndent())
+
+        val start = assertIs<StartJobStatement>(p.procedures.single().body[0])
+        assertEquals("Nightly", start.procedureName)
+        val schedule = assertIs<ScheduleJobStatement>(p.procedures.single().body[1])
+        assertEquals("Nightly", schedule.procedureName)
+    }
+
+    @Test fun `DEFINE FLOW requires END-FLOW`() {
+        assertThrows<ParseException> {
+            parse("""
+                PROGRAM Broken
+                DEFINE FLOW "Order":
+                  INITIAL STATE "New"
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent())
+        }
+    }
+
+    @Test fun `DEFINE FLOW rejects oversized names`() {
+        val oversized = "x".repeat(257)
+
+        assertThrows<ParseException> {
+            parse("""
+                PROGRAM Broken
+                DEFINE FLOW "$oversized":
+                  INITIAL STATE "New"
+                  FINAL STATE "Done"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent())
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Challenge #2 — DIVIDE accepts both BY (English) and INTO (COBOL) directions
     // -------------------------------------------------------------------------

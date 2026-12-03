@@ -83,6 +83,10 @@ class KobolTextDocumentService(private val server: KobolLanguageServer) : TextDo
                 "**VARIANT** $token: $cases"
             }
             is Symbol.NamedCondition  -> "**CONDITION** $token: BOOLEAN"
+            is Symbol.FlowSymbol -> {
+                val states = sym.declaration.states.joinToString(", ") { it.name }
+                "**FLOW** ${sym.declaration.name}: $states"
+            }
             null                      -> return CompletableFuture.completedFuture(null)
         }
 
@@ -616,7 +620,7 @@ class KobolTextDocumentService(private val server: KobolLanguageServer) : TextDo
             // General: ANY diagnostic carrying a "did you mean: X" suggestion gets
             // a one-click replacement — covers undefined variables (E001),
             // unknown types, fields, modules, etc. without a per-code branch.
-            extractSuggestion(diag.message)?.let { suggestion ->
+            extractSuggestion(diagnosticMessage(diag))?.let { suggestion ->
                 val action = CodeAction("Change to '$suggestion'")
                 action.kind = CodeActionKind.QuickFix
                 action.diagnostics = listOf(diag)
@@ -628,7 +632,7 @@ class KobolTextDocumentService(private val server: KobolLanguageServer) : TextDo
             when (code) {
                 // E006 undefined procedure — offer PERFORM scaffold
                 "E006" -> {
-                    val msg = diag.message
+                    val msg = diagnosticMessage(diag)
                     val procMatch = Regex("'([\\w-]+)'").find(msg)?.groupValues?.get(1) ?: continue
                     val action = CodeAction("Create PROCEDURE $procMatch")
                     action.kind = CodeActionKind.QuickFix
@@ -934,8 +938,24 @@ private fun dev.kobol.compact.diagnostic.Diagnostic.toLsp(severity: DiagnosticSe
         code,
     )
     // Embed suggestion in related info so quick-fix code actions can parse it
-    diag.message = message
+    diag.setMessage(message)
     return diag
+}
+
+private fun diagnosticMessage(diag: Diagnostic): String {
+    val raw: Any = diag.message
+    if (raw is String) return raw
+    val either = raw.javaClass
+    val left = if (either.getMethod("isLeft").invoke(raw) as Boolean) {
+        either.getMethod("getLeft").invoke(raw)
+    } else {
+        either.getMethod("getRight").invoke(raw)
+    }
+    return when (left) {
+        is String -> left
+        is MarkupContent -> left.value
+        else -> error("Unsupported LSP diagnostic message type: ${left?.javaClass?.name}")
+    }
 }
 
 private fun LexException.toLspDiagnostic(): Diagnostic = Diagnostic(
@@ -1025,6 +1045,7 @@ private val DEDENT_KEYWORDS = listOf(
     "END-TRY", "END-MATCH", "END-RECORD", "END-VARIANT", "END-MODULE",
     "END-TEST", "END-SERVER", "END-CONCURRENT", "END-PRECISION",
     "END-VALIDATE", "END-CONFIG", "ELSE", "ON ", "ENSURE", "OTHERWISE",
+    "END-FLOW",
 )
 
 private val KEYWORD_DOC = mapOf(
@@ -1045,6 +1066,11 @@ private val KEYWORD_DOC = mapOf(
     "VALIDATE"   to "Apply validation constraints to a value",
     "ASSERT"     to "Assert a boolean condition in tests",
     "SLEEP"      to "Pause execution for a duration",
+    "START FLOW" to "Start a declared flow with an explicit runtime",
+    "SEND EVENT" to "Send one event to an active flow runtime",
+    "WAIT FOR EVENT" to "Suspend a durable workflow step until an event arrives",
+    "START JOB" to "Submit a synchronous no-argument procedure to a job runtime",
+    "SCHEDULE JOB" to "Schedule a synchronous no-argument procedure",
 )
 
 /**
@@ -1056,6 +1082,8 @@ private val KEYWORD_DOC = mapOf(
 private val CONTEXTUAL_KEYWORDS = listOf(
     // structure / declaration clause words
     "FIELDS", "TYPE", "TABLE", "COLUMNS", "ROW", "RETURNS", "RAISES",
+    "FLOW", "INITIAL", "STATE", "FINAL", "EVENT", "START", "SEND",
+    "JOB", "SCHEDULE", "EVERY",
     "GIVEN", "THEN",
     // arithmetic rounding / precision presets (§12.4)
     "DECIMAL32", "DECIMAL64", "DECIMAL128", "UNLIMITED",

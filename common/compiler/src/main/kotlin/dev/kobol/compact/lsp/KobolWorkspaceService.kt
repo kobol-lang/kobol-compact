@@ -42,6 +42,7 @@ class KobolWorkspaceService(private val textDocSvc: KobolTextDocumentService) : 
         is Symbol.Variable        -> SymbolKind.Variable
         is Symbol.Constant        -> SymbolKind.Constant
         is Symbol.NamedCondition  -> SymbolKind.Boolean
+        is Symbol.FlowSymbol      -> SymbolKind.Object
     }
 }
 

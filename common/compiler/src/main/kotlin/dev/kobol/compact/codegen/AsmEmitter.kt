@@ -61,6 +61,11 @@ class AsmEmitter(
     internal var importAliasMap: Map<String, String> = emptyMap()
     /** Names of DATA section items (static fields on the outer class). */
     internal var dataSectionNames: Set<String> = emptySet()
+    internal var flowFields: Map<String, String> = emptyMap()
+    internal var jobFields: Map<String, String> = emptyMap()
+    internal var workflowFields: Map<String, String> = emptyMap()
+    internal var workflowInputNames: Set<String> = emptySet()
+    internal var jobProcedures: List<ProcedureDecl> = emptyList()
     /** DEFINE constants: name → literal expression, populated in [emit]. */
     internal val constantExprs: MutableMap<String, Expression> = mutableMapOf()
     /** FILES section declarations keyed by UPPERCASE file name, populated in [emit]. */
@@ -108,6 +113,17 @@ class AsmEmitter(
             for (v in program.variants) for (c in v.cases) put(c.name.uppercase(), v.name to c)
         }
         dataSectionNames = program.dataSection?.items?.map { it.name }?.toSet() ?: emptySet()
+        flowFields = program.flows.mapIndexed { index, flow ->
+            flow.name.uppercase() to "__FLOW_$index"
+        }.toMap()
+        jobProcedures = program.procedures.filter { it.name in checker.jobProcedureNames }
+        jobFields = jobProcedures.mapIndexed { index, procedure ->
+            procedure.name to "__JOB_$index"
+        }.toMap()
+        workflowFields = program.durableWorkflows.mapIndexed { index, workflow ->
+            workflow.name.uppercase() to "__WORKFLOW_$index"
+        }.toMap()
+        workflowInputNames = emptySet()
         constantExprs.clear()
         for (c in program.constants) constantExprs[c.name] = c.value
         fileDecls = program.fileSection?.files?.associateBy { it.name.uppercase() } ?: emptyMap()
@@ -312,6 +328,34 @@ class AsmEmitter(
                 LOGGER_FIELD, "L$SLF4J_LOGGER;", null, null).visitEnd()
         }
 
+        for (field in flowFields.values) {
+            cw.visitField(
+                ACC_PRIVATE or ACC_STATIC or ACC_FINAL,
+                field,
+                "Ldev/kobol/flow/FlowDefinition;",
+                null,
+                null,
+            ).visitEnd()
+        }
+        for (field in workflowFields.values) {
+            cw.visitField(
+                ACC_PRIVATE or ACC_STATIC or ACC_FINAL,
+                field,
+                "Ldev/kobol/flow/WorkflowDefinition;",
+                null,
+                null,
+            ).visitEnd()
+        }
+        for (field in jobFields.values) {
+            cw.visitField(
+                ACC_PRIVATE or ACC_STATIC or ACC_FINAL,
+                field,
+                "Ldev/kobol/flow/JobDefinition;",
+                null,
+                null,
+            ).visitEnd()
+        }
+
         // Static fields for DATA section
         program.dataSection?.items?.forEach { item ->
             emitStaticField(cw, item, outerName)
@@ -324,7 +368,13 @@ class AsmEmitter(
             val kt = if (item.type != null) checker.toKobolType(item.type) else null
             item.initializer == null && (kt is KobolType.ListType || kt is KobolType.MapType || kt is KobolType.TextType || kt is KobolType.RecordRefType || kt is KobolType.MoneyType || kt is KobolType.DecimalType || kt is KobolType.UuidType)
         }
-        val needsClinit = emitsLog || dataItems.any { it.initializer != null } || dataItems.any(needsDefaultInit)
+        val needsClinit =
+            emitsLog ||
+                program.flows.isNotEmpty() ||
+                jobProcedures.isNotEmpty() ||
+                program.durableWorkflows.isNotEmpty() ||
+                dataItems.any { it.initializer != null } ||
+                dataItems.any(needsDefaultInit)
         if (needsClinit) {
             val clinit = cw.visitMethod(ACC_STATIC, "<clinit>", "()V", null, null)
             clinit.visitCode()
@@ -333,6 +383,25 @@ class AsmEmitter(
                 clinit.visitMethodInsn(INVOKESTATIC, SLF4J_FACTORY, "getLogger",
                     "(Ljava/lang/Class;)L$SLF4J_LOGGER;", false)
                 clinit.visitFieldInsn(PUTSTATIC, outerName, LOGGER_FIELD, "L$SLF4J_LOGGER;")
+            }
+            for (flow in program.flows) {
+                emitFlowDefinition(clinit, flow, flowFields.getValue(flow.name.uppercase()), outerName)
+            }
+            for (procedure in jobProcedures) {
+                emitJobDefinition(
+                    clinit,
+                    procedure,
+                    jobFields.getValue(procedure.name),
+                    outerName,
+                )
+            }
+            program.durableWorkflows.forEach { workflow ->
+                emitWorkflowDefinition(
+                    clinit,
+                    workflow,
+                    workflowFields.getValue(workflow.name.uppercase()),
+                    outerName,
+                )
             }
             val dummyPos = dev.kobol.compact.lexer.SourcePosition("<clinit>", 0, 0)
             val dummyProc = dev.kobol.compact.parser.ast.ProcedureDecl("<clinit>", emptyList(), null, emptyList(), dummyPos)
@@ -409,6 +478,10 @@ class AsmEmitter(
             val isExported = proc.exported || proc.name in exportedNames
             emitProcedure(cw, proc, outerName, isExported)
         }
+        for (proc in jobProcedures) emitJobBridge(cw, proc, outerName)
+        program.durableWorkflows.forEachIndexed { index, workflow ->
+            emitWorkflowHandler(cw, workflow, index, outerName)
+        }
 
         // Emit pending synthetic concurrent-branch methods
         for ((methodName, owner, stmts) in pendingSyntheticMethods) {
@@ -439,6 +512,79 @@ class AsmEmitter(
 
         cw.visitEnd()
         return cw.toByteArray()
+    }
+
+    private fun emitFlowDefinition(
+        mv: MethodVisitor,
+        flow: FlowDecl,
+        fieldName: String,
+        outerName: String,
+    ) {
+        mv.visitLdcInsn(flow.name)
+        mv.visitMethodInsn(
+            INVOKESTATIC,
+            "dev/kobol/flow/KobolFlow",
+            "flow",
+            "(Ljava/lang/String;)Ldev/kobol/flow/FlowBuilder;",
+            false,
+        )
+
+        val initial = flow.initialState
+            ?: throw IllegalStateException("Flow '${flow.name}' has no initial state after validation")
+        mv.visitLdcInsn(initial)
+        mv.visitMethodInsn(
+            INVOKEVIRTUAL,
+            "dev/kobol/flow/FlowBuilder",
+            "initial",
+            "(Ljava/lang/String;)Ldev/kobol/flow/FlowBuilder;",
+            false,
+        )
+
+        for (state in flow.states.filter { !it.initial && !it.final }) {
+            mv.visitLdcInsn(state.name)
+            mv.visitMethodInsn(
+                INVOKEVIRTUAL,
+                "dev/kobol/flow/FlowBuilder",
+                "state",
+                "(Ljava/lang/String;)Ldev/kobol/flow/FlowBuilder;",
+                false,
+            )
+        }
+        for (state in flow.states.filter { it.final }) {
+            mv.visitLdcInsn(state.name)
+            mv.visitMethodInsn(
+                INVOKEVIRTUAL,
+                "dev/kobol/flow/FlowBuilder",
+                "finalState",
+                "(Ljava/lang/String;)Ldev/kobol/flow/FlowBuilder;",
+                false,
+            )
+        }
+        for (transition in flow.transitions) {
+            mv.visitLdcInsn(transition.source)
+            mv.visitLdcInsn(transition.event)
+            mv.visitLdcInsn(transition.target)
+            mv.visitMethodInsn(
+                INVOKEVIRTUAL,
+                "dev/kobol/flow/FlowBuilder",
+                "on",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/kobol/flow/FlowBuilder;",
+                false,
+            )
+        }
+        mv.visitMethodInsn(
+            INVOKEVIRTUAL,
+            "dev/kobol/flow/FlowBuilder",
+            "build",
+            "()Ldev/kobol/flow/FlowDefinition;",
+            false,
+        )
+        mv.visitFieldInsn(
+            PUTSTATIC,
+            outerName,
+            fieldName,
+            "Ldev/kobol/flow/FlowDefinition;",
+        )
     }
 
     private fun emitStaticField(cw: ClassWriter, item: DataItem, owner: String) {
@@ -818,6 +964,21 @@ class AsmEmitter(
             is WithPrecisionStatement -> emitWithPrecision(ctx, stmt)
             is RoundStatement         -> emitRound(ctx, stmt)
             is AwaitStatement -> emitAwait(ctx, stmt)
+            is WaitForEventStatement -> {
+                emitExpr(ctx, stmt.event)
+                ctx.mv.visitMethodInsn(
+                    INVOKESTATIC,
+                    "dev/kobol/flow/WorkflowDecision",
+                    "waitFor",
+                    "(Ljava/lang/String;)Ldev/kobol/flow/WorkflowDecision;",
+                    false,
+                )
+                ctx.mv.visitInsn(ARETURN)
+            }
+            is StartFlowStatement -> emitStartFlow(ctx, stmt)
+            is SendEventStatement -> emitSendEvent(ctx, stmt)
+            is StartJobStatement -> emitStartJob(ctx, stmt)
+            is ScheduleJobStatement -> emitScheduleJob(ctx, stmt)
 
             // ── Group 13: NoSQL document store ─────────────────────────────
             is NoSqlConnectStatement    -> emitNoSqlConnect(ctx, stmt)
@@ -950,8 +1111,292 @@ class AsmEmitter(
             is Symbol.VariantSymbol   -> KobolType.VariantRefType(sym.name)
             is Symbol.ProcedureSymbol -> sym.returnType ?: KobolType.VoidType
             is Symbol.NamedCondition  -> KobolType.BooleanType
+            is Symbol.FlowSymbol      -> KobolType.JavaObjectType("dev.kobol.flow.FlowDefinition")
             null -> KobolType.UnknownType
         }
+    }
+
+    internal fun emitStartFlow(ctx: MethodContext, stmt: StartFlowStatement) {
+        val field = flowFields[stmt.flowName.uppercase()]
+            ?: error("Unknown flow '${stmt.flowName}' during code generation")
+        emitExpr(ctx, stmt.runtime)
+        if (stmt.giving != null) ctx.mv.visitInsn(DUP)
+        ctx.mv.visitFieldInsn(
+            GETSTATIC,
+            ctx.owner,
+            field,
+            "Ldev/kobol/flow/FlowDefinition;",
+        )
+        ctx.mv.visitMethodInsn(
+            INVOKEINTERFACE,
+            "dev/kobol/flow/FlowRuntime",
+            "start",
+            "(Ldev/kobol/flow/FlowDefinition;)V",
+            true,
+        )
+        stmt.giving?.let { emitStore(ctx, it) }
+    }
+
+    internal fun emitSendEvent(ctx: MethodContext, stmt: SendEventStatement) {
+        emitExpr(ctx, stmt.target)
+        emitExpr(ctx, stmt.event)
+        ctx.mv.visitMethodInsn(
+            INVOKEINTERFACE,
+            "dev/kobol/flow/FlowRuntime",
+            "send",
+            "(Ljava/lang/String;)Z",
+            true,
+        )
+        if (stmt.giving != null) emitStore(ctx, stmt.giving) else ctx.mv.visitInsn(POP)
+    }
+
+    internal fun emitStartJob(ctx: MethodContext, stmt: StartJobStatement) {
+        val field = jobFields[stmt.procedureName.uppercase()]
+            ?: error("Job procedure '${stmt.procedureName}' is not eligible for code generation")
+        emitExpr(ctx, stmt.runtime)
+        ctx.mv.visitFieldInsn(
+            GETSTATIC,
+            ctx.owner,
+            field,
+            "Ldev/kobol/flow/JobDefinition;",
+        )
+        ctx.mv.visitMethodInsn(
+            INVOKEINTERFACE,
+            "dev/kobol/flow/JobRuntime",
+            "submit",
+            "(Ldev/kobol/flow/JobDefinition;)V",
+            true,
+        )
+    }
+
+    internal fun emitScheduleJob(ctx: MethodContext, stmt: ScheduleJobStatement) {
+        val field = jobFields[stmt.procedureName.uppercase()]
+            ?: error("Job procedure '${stmt.procedureName}' is not eligible for code generation")
+        emitExpr(ctx, stmt.runtime)
+        ctx.mv.visitFieldInsn(
+            GETSTATIC,
+            ctx.owner,
+            field,
+            "Ldev/kobol/flow/JobDefinition;",
+        )
+        emitExpr(ctx, stmt.schedule)
+        ctx.mv.visitMethodInsn(
+            INVOKEINTERFACE,
+            "dev/kobol/flow/JobRuntime",
+            "schedule",
+            "(Ldev/kobol/flow/JobDefinition;Ljava/lang/String;)V",
+            true,
+        )
+    }
+
+    private fun emitJobDefinition(
+        mv: MethodVisitor,
+        procedure: ProcedureDecl,
+        fieldName: String,
+        outerName: String,
+    ) {
+        val metafactory = Handle(
+            H_INVOKESTATIC,
+            "java/lang/invoke/LambdaMetafactory",
+            "metafactory",
+            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;" +
+                "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;" +
+                "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
+                "Ljava/lang/invoke/CallSite;",
+            false,
+        )
+        mv.visitTypeInsn(NEW, "dev/kobol/flow/JobDefinition")
+        mv.visitInsn(DUP)
+        mv.visitLdcInsn(procedure.name)
+        mv.visitInvokeDynamicInsn(
+            "execute",
+            "()Ldev/kobol/flow/JobHandler;",
+            metafactory,
+            Type.getMethodType("(Ldev/kobol/flow/JobContext;)V"),
+            Handle(
+                H_INVOKESTATIC,
+                outerName,
+                "__job_${javaIdent(procedure.name)}",
+                "(Ldev/kobol/flow/JobContext;)V",
+                false,
+            ),
+            Type.getMethodType("(Ldev/kobol/flow/JobContext;)V"),
+        )
+        mv.visitMethodInsn(
+            INVOKESPECIAL,
+            "dev/kobol/flow/JobDefinition",
+            "<init>",
+            "(Ljava/lang/String;Ldev/kobol/flow/JobHandler;)V",
+            false,
+        )
+        mv.visitFieldInsn(
+            PUTSTATIC,
+            outerName,
+            fieldName,
+            "Ldev/kobol/flow/JobDefinition;",
+        )
+    }
+
+    private fun emitWorkflowDefinition(
+        mv: MethodVisitor,
+        workflow: DurableWorkflowDecl,
+        fieldName: String,
+        outerName: String,
+    ) {
+        val index = fieldName.removePrefix("__WORKFLOW_").toInt()
+        val metafactory = Handle(
+            H_INVOKESTATIC,
+            "java/lang/invoke/LambdaMetafactory",
+            "metafactory",
+            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;" +
+                "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;" +
+                "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)" +
+                "Ljava/lang/invoke/CallSite;",
+            false,
+        )
+        mv.visitTypeInsn(NEW, "dev/kobol/flow/WorkflowDefinition")
+        mv.visitInsn(DUP)
+        mv.visitLdcInsn(workflow.name)
+        mv.visitLdcInsn(workflow.initialStep ?: "")
+        mv.visitInvokeDynamicInsn(
+            "execute",
+            "()Ldev/kobol/flow/WorkflowHandler;",
+            metafactory,
+            Type.getMethodType(
+                "(Ldev/kobol/flow/WorkflowContext;Ljava/lang/String;)" +
+                    "Ldev/kobol/flow/WorkflowDecision;",
+            ),
+            Handle(
+                H_INVOKESTATIC,
+                outerName,
+                "__workflow_$index",
+                "(Ldev/kobol/flow/WorkflowContext;Ljava/lang/String;)" +
+                    "Ldev/kobol/flow/WorkflowDecision;",
+                false,
+            ),
+            Type.getMethodType(
+                "(Ldev/kobol/flow/WorkflowContext;Ljava/lang/String;)" +
+                    "Ldev/kobol/flow/WorkflowDecision;",
+            ),
+        )
+        mv.visitMethodInsn(
+            INVOKESPECIAL,
+            "dev/kobol/flow/WorkflowDefinition",
+            "<init>",
+            "(Ljava/lang/String;Ljava/lang/String;Ldev/kobol/flow/WorkflowHandler;)V",
+            false,
+        )
+        mv.visitFieldInsn(
+            PUTSTATIC,
+            outerName,
+            fieldName,
+            "Ldev/kobol/flow/WorkflowDefinition;",
+        )
+    }
+
+    private fun emitWorkflowHandler(
+        cw: ClassWriter,
+        workflow: DurableWorkflowDecl,
+        index: Int,
+        owner: String,
+    ) {
+        workflowInputNames = workflow.inputs.map { it.name }.toSet()
+        val synthetic = ProcedureDecl(
+            "__workflow_$index",
+            listOf(
+                ProcParam("CONTEXT", TypeSpec.NamedType("dev.kobol.flow.WorkflowContext", workflow.pos), workflow.pos),
+                ProcParam("STEP", TypeSpec.TextType(null, pos = workflow.pos), workflow.pos),
+            ),
+            null,
+            emptyList(),
+            workflow.pos,
+        )
+        val mv = cw.visitMethod(
+            ACC_PRIVATE or ACC_STATIC or ACC_SYNTHETIC,
+            "__workflow_$index",
+            "(Ldev/kobol/flow/WorkflowContext;Ljava/lang/String;)" +
+                "Ldev/kobol/flow/WorkflowDecision;",
+            null,
+            arrayOf("java/lang/Exception"),
+        )
+        val ctx = MethodContext(mv, owner, synthetic)
+        mv.visitCode()
+        for (step in workflow.steps) {
+            val next = Label()
+            mv.visitVarInsn(ALOAD, 1)
+            mv.visitLdcInsn(step.name)
+            mv.visitMethodInsn(
+                INVOKEVIRTUAL,
+                "java/lang/String",
+                "equals",
+                "(Ljava/lang/Object;)Z",
+                false,
+            )
+            mv.visitJumpInsn(IFEQ, next)
+            step.body.forEach { emitStatement(ctx, it) }
+            mv.visitLabel(next)
+        }
+        mv.visitTypeInsn(NEW, "java/lang/IllegalStateException")
+        mv.visitInsn(DUP)
+        mv.visitTypeInsn(NEW, "java/lang/StringBuilder")
+        mv.visitInsn(DUP)
+        mv.visitLdcInsn("Unknown step '")
+        mv.visitMethodInsn(
+            INVOKESPECIAL,
+            "java/lang/StringBuilder",
+            "<init>",
+            "(Ljava/lang/String;)V",
+            false,
+        )
+        mv.visitVarInsn(ALOAD, 1)
+        mv.visitMethodInsn(
+            INVOKEVIRTUAL,
+            "java/lang/StringBuilder",
+            "append",
+            "(Ljava/lang/String;)Ljava/lang/StringBuilder;",
+            false,
+        )
+        mv.visitLdcInsn("' in durable workflow '${workflow.name}'")
+        mv.visitMethodInsn(
+            INVOKEVIRTUAL,
+            "java/lang/StringBuilder",
+            "append",
+            "(Ljava/lang/String;)Ljava/lang/StringBuilder;",
+            false,
+        )
+        mv.visitMethodInsn(
+            INVOKEVIRTUAL,
+            "java/lang/StringBuilder",
+            "toString",
+            "()Ljava/lang/String;",
+            false,
+        )
+        mv.visitMethodInsn(
+            INVOKESPECIAL,
+            "java/lang/IllegalStateException",
+            "<init>",
+            "(Ljava/lang/String;)V",
+            false,
+        )
+        mv.visitInsn(ATHROW)
+        mv.visitMaxs(0, 0)
+        mv.visitEnd()
+        workflowInputNames = emptySet()
+    }
+
+    private fun emitJobBridge(cw: ClassWriter, procedure: ProcedureDecl, owner: String) {
+        val mv = cw.visitMethod(
+            ACC_PRIVATE or ACC_STATIC or ACC_SYNTHETIC,
+            "__job_${javaIdent(procedure.name)}",
+            "(Ldev/kobol/flow/JobContext;)V",
+            null,
+            null,
+        )
+        mv.visitCode()
+        mv.visitMethodInsn(INVOKESTATIC, owner, javaIdent(procedure.name), "()V", false)
+        mv.visitInsn(RETURN)
+        mv.visitMaxs(0, 0)
+        mv.visitEnd()
     }
 
     internal fun inferExprType(expr: Expression): KobolType {

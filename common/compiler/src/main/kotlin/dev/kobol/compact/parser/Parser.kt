@@ -116,6 +116,8 @@ class Parser(
         val testDecls  = mutableListOf<TestDecl>()
         val tableTests = mutableListOf<TableTestDecl>()
         val namedConditions = mutableListOf<NamedConditionDecl>()
+        val flows = mutableListOf<FlowDecl>()
+        val durableWorkflows = mutableListOf<DurableWorkflowDecl>()
         var moduleDecl: ModuleDecl? = null
 
         while (!isAtEnd()) {
@@ -125,7 +127,11 @@ class Parser(
                 check(IMPORT)    -> imports.add(parseImport())
                 check(RECORD)    -> records.add(parseRecord())
                 check(DEFINE)    -> {
-                    if (check(DEFINE) && peek(1).type == IDENTIFIER && peek(1).value.uppercase() == "TYPE")
+                    if (peek(1).value.uppercase() == "DURABLE")
+                        durableWorkflows.add(parseDurableWorkflowDecl())
+                    else if (peek(1).value.uppercase() == "FLOW")
+                        flows.add(parseFlowDecl())
+                    else if (peek(1).type == IDENTIFIER && peek(1).value.uppercase() == "TYPE")
                         typeAliases.add(parseTypeAlias())
                     else
                         constants.add(parseConstant())
@@ -166,7 +172,8 @@ class Parser(
 
         return Program(name, version, author, imports, records, constants, dataSection, fileSection, procedures, startPos,
             configSection = configSection, variants = variantDecls, typeAliases = typeAliases, tests = testDecls,
-            namedConditions = namedConditions, moduleDecl = moduleDecl, tableTests = tableTests, rawName = nameRaw)
+            namedConditions = namedConditions, moduleDecl = moduleDecl, tableTests = tableTests,
+            flows = flows, durableWorkflows = durableWorkflows, rawName = nameRaw)
     }
 
     // -------------------------------------------------------------------------
@@ -254,6 +261,7 @@ class Parser(
             SERVER     -> parseServerStatement()
             RESPOND    -> parseRespondStatement()
             AWAIT      -> parseAwaitStatement()
+            WAIT       -> parseWaitForEventStatement()
             NOSQL      -> parseNoSqlStatement()
             FIND       -> parseNoSqlFindStatement()
             SAVE       -> parseNoSqlSaveStatement()
@@ -262,6 +270,12 @@ class Parser(
             CACHE      -> parseCacheStatement()
             PUT        -> parseMapPutStatement()   // #12 — MAP insert/update
             GET        -> parseMapGetStatement()   // #12 — MAP lookup
+            IDENTIFIER -> when (peek().value) {
+                "START" -> parseStartFlowStatement()
+                "SEND" -> parseSendEventStatement()
+                "SCHEDULE" -> parseScheduleJobStatement()
+                else -> null
+            }
             else -> null
         }
     }

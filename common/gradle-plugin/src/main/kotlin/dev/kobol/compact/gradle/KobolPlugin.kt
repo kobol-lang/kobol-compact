@@ -14,6 +14,7 @@ import org.gradle.api.tasks.SourceSetContainer
  * Applying this plugin to a JVM project:
  *  - Registers `compileKobol` and `compileTestKobol` tasks.
  *  - Wires compiled Kobol bytecode into the main and test classpaths.
+ *  - Feeds each source set's compile classpath to the Kobol interop resolver.
  *  - Adds `<target-group>:runtime-<target>:<version>` as an `implementation` dependency.
  *
  * Usage in `build.gradle.kts`:
@@ -53,6 +54,7 @@ class KobolPlugin : Plugin<Project> {
         // Output dirs.  KobolCompiler writes class files directly to these paths.
         val mainOut = project.layout.buildDirectory.dir("kobol/main/classes")
         val testOut = project.layout.buildDirectory.dir("kobol/test/classes")
+        val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
 
         val compileKobol = project.tasks.register("compileKobol", KobolCompileTask::class.java) { task ->
             task.group       = TASK_GROUP
@@ -62,6 +64,7 @@ class KobolPlugin : Plugin<Project> {
             task.verbose.set(extension.verbose)
             task.projectName.set(project.name)
             task.projectVersion.set(project.provider { project.version.toString() })
+            task.compileClasspath.from(sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME).compileClasspath)
         }
 
         val compileTestKobol = project.tasks.register("compileTestKobol", KobolCompileTask::class.java) { task ->
@@ -72,6 +75,7 @@ class KobolPlugin : Plugin<Project> {
             task.verbose.set(extension.verbose)
             task.projectName.set(project.name)
             task.projectVersion.set(project.provider { project.version.toString() })
+            task.compileClasspath.from(sourceSets.getByName(SourceSet.TEST_SOURCE_SET_NAME).compileClasspath)
             task.dependsOn(compileKobol)
         }
 
@@ -81,7 +85,6 @@ class KobolPlugin : Plugin<Project> {
 
         // Add Kobol output directories to the appropriate source set outputs so
         // that the compiled classes end up on the runtime and test classpaths.
-        val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
         sourceSets.named(SourceSet.MAIN_SOURCE_SET_NAME) { it.output.dir(mainOut) }
         sourceSets.named(SourceSet.TEST_SOURCE_SET_NAME) { it.output.dir(testOut) }
 

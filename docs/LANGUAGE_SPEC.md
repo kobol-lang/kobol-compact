@@ -324,6 +324,153 @@ Type aliases are resolved at compile time — `ExchangeRate` is identical to
 `DECIMAL(18,8)` in all type-checking rules. They may be exported from modules:
 `EXPORT TYPE ExchangeRate`.
 
+### 5.3 Flow Definitions
+
+`DEFINE FLOW` declares an immutable deterministic state graph.
+
+```kobol
+DEFINE FLOW "Order":
+  INITIAL STATE "New"
+  STATE "Paid"
+  FINAL STATE "Done"
+  ON "Pay" FROM "New" TO "Paid"
+  ON "Ship" FROM "Paid" TO "Done"
+END-FLOW
+```
+
+Grammar:
+
+```ebnf
+flow-declaration
+    = "DEFINE" "FLOW" string-literal ":"
+      flow-item+
+      "END-FLOW"
+    ;
+
+flow-item
+    = "INITIAL" "STATE" string-literal
+    | "STATE" string-literal
+    | "FINAL" "STATE" string-literal
+    | "ON" string-literal "FROM" string-literal "TO" string-literal
+    ;
+```
+
+A flow requires exactly one initial state. State names are unique. An initial state cannot
+also be final. Every transition endpoint must exist. One event may have only one transition
+from a source state.
+
+Names are limited to 256 UTF-8 bytes. A flow is limited to 4,096 states and 65,536 transitions.
+The compiler never truncates a value to satisfy these limits.
+
+`DEFINE FLOW` lowers to an immutable `dev.kobol.flow.FlowDefinition` static field. It creates
+no global runtime, hidden singleton, process-wide state machine, or background thread.
+
+Projects that use `DEFINE FLOW` must declare the latest compatible
+`dev.kobol.flow:kobol-flow-core` artifact. `AWAIT future INTO result` is unchanged.
+
+### 5.4 Starting and Driving a Flow
+
+Create a runtime explicitly. Bind a definition once:
+
+```kobol
+START FLOW "Order" USING local-runtime GIVING local-runtime
+```
+
+Send events only to the started runtime:
+
+```kobol
+SEND EVENT "Pay" TO local-runtime GIVING accepted
+```
+
+Grammar:
+
+```ebnf
+start-flow = "START" "FLOW" string-literal
+             "USING" expression ("GIVING" reference)? ;
+
+send-event = "SEND" "EVENT" expression
+             "TO" expression ("GIVING" reference)? ;
+```
+
+`START FLOW` lowers to `FlowRuntime.start(FlowDefinition)`. The runtime expression must implement
+`dev.kobol.flow.FlowRuntime`. When present, `GIVING` stores that same runtime instance.
+
+`SEND EVENT` lowers to `FlowRuntime.send(String)`. The event must be `TEXT`. When present,
+`GIVING` must be `BOOLEAN`. An unmatched event returns `FALSE`; it does not reset, stop, or
+implicitly start a flow.
+
+Runtime selection stays explicit. The compiler never creates a singleton, chooses an adapter,
+opens storage, or starts background workers.
+
+### 5.5 Durable Event Waits
+
+Durable waits require an explicit workflow declaration:
+
+```kobol
+DEFINE DURABLE WORKFLOW "Order" VERSION "1":
+  INITIAL STEP "New"
+
+  STEP "New":
+    WAIT FOR EVENT "Packed"
+END-WORKFLOW
+```
+
+Grammar:
+
+```ebnf
+durable-workflow
+    = "DEFINE" "DURABLE" "WORKFLOW" string-literal
+      "VERSION" string-literal ":"
+      ("INITIAL" "STEP" string-literal)
+      workflow-step+
+      "END-WORKFLOW"
+    ;
+
+workflow-step = "STEP" string-literal ":" wait-for-event ;
+wait-for-event = "WAIT" "FOR" "EVENT" expression ;
+```
+
+`WAIT FOR EVENT` is valid only as the single final statement of a durable workflow step.
+The event expression must be `TEXT`. Ordinary procedures cannot create an ambient durable wait.
+
+The declaration lowers to an immutable `WorkflowDefinition`. The wait lowers to
+`WorkflowDecision.waitFor(String)`. `AWAIT future INTO result` remains unchanged.
+
+### 5.6 Starting and Scheduling Jobs
+
+```kobol
+START JOB "NightlyReport" USING job-runtime
+
+SCHEDULE JOB "NightlyReport"
+  USING job-runtime
+  EVERY "0 2 * * *"
+```
+
+Grammar:
+
+```ebnf
+start-job    = "START" "JOB" string-literal "USING" expression ;
+schedule-job = "SCHEDULE" "JOB" string-literal
+               "USING" expression "EVERY" expression ;
+```
+
+The job name selects a procedure in the current program. That procedure must:
+
+1. Be synchronous.
+2. Take no parameters.
+3. Return no value.
+
+The runtime expression must implement `dev.kobol.flow.JobRuntime`. The schedule expression
+must be `TEXT`; schedule syntax remains adapter-specific.
+
+The compiler creates one immutable static `JobDefinition` per referenced procedure. Its handler
+calls the stable procedure symbol and captures no caller stack or local variable. Repeated
+submissions reuse that definition.
+
+`START JOB` calls `JobRuntime.submit(JobDefinition)`. `SCHEDULE JOB` calls
+`JobRuntime.schedule(JobDefinition, schedule)`. The compiler does not create a scheduler,
+storage provider, worker, retry policy, or database.
+
 ---
 
 ## 6. Data Section (Working Storage)
@@ -2695,6 +2842,10 @@ fat-jar     = true         # produce build/libs/<name>-<version>.jar
 [server]                   # only when a SERVER block is present in source
 port = 8080
 ```
+
+The CLI prefers Gradle Module Metadata and falls back to Maven POM metadata. It resolves compile
+and runtime transitives, mediates duplicate coordinates with nearest-first selection, rejects
+artifacts newer than `java-target`, and stores the resolved checksums with `kobol lock`.
 
 ---
 

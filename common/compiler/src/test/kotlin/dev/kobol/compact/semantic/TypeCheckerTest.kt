@@ -41,6 +41,173 @@ class TypeCheckerTest {
         return tc
     }
 
+    @Test fun `DEFINE FLOW registers a valid flow symbol`() {
+        expectClean(
+            """
+                PROGRAM T
+                DEFINE FLOW "Order":
+                  INITIAL STATE "New"
+                  FINAL STATE "Done"
+                  ON "Finish" FROM "New" TO "Done"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent(),
+        )
+    }
+
+    @Test fun `DEFINE FLOW validates states and transitions`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DEFINE FLOW "Broken":
+                  INITIAL STATE "New"
+                  INITIAL STATE "Other"
+                  STATE "New"
+                  ON "Pay" FROM "Missing" TO "Unknown"
+                  ON "Pay" FROM "Missing" TO "New"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent(),
+            "E240",
+            "E241",
+            "E242",
+            "E243",
+        )
+    }
+
+    @Test fun `DEFINE FLOW requires one initial state`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DEFINE FLOW "NoStart":
+                  STATE "New"
+                  FINAL STATE "Done"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent(),
+            "E240",
+        )
+    }
+
+    @Test fun `DEFINE FLOW rejects initial final state`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DEFINE FLOW "Same":
+                  INITIAL STATE "Only"
+                  FINAL STATE "Only"
+                END-FLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent(),
+            "E241",
+        )
+    }
+
+    @Test fun `START FLOW rejects unknown flow and invalid runtime`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DATA:
+                  runtime : TEXT = "not a runtime"
+                PROCEDURE Main:
+                  START FLOW "Missing" USING runtime GIVING runtime
+                END-PROCEDURE
+            """.trimIndent(),
+            "E250",
+            "E251",
+        )
+    }
+
+    @Test fun `SEND EVENT requires text and boolean result`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DATA:
+                  runtime : TEXT = "not a runtime"
+                  accepted : TEXT = ""
+                PROCEDURE Main:
+                  SEND EVENT 42 TO runtime GIVING accepted
+                END-PROCEDURE
+            """.trimIndent(),
+            "E251",
+            "E252",
+            "E253",
+        )
+    }
+
+    @Test fun `WAIT FOR EVENT requires durable workflow step and text event`() {
+        expectErrors(
+            """
+                PROGRAM T
+                PROCEDURE Main:
+                  WAIT FOR EVENT 42
+                END-PROCEDURE
+            """.trimIndent(),
+            "E270",
+            "E271",
+        )
+    }
+
+    @Test fun `durable workflow validates initial step`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DEFINE DURABLE WORKFLOW "Order" VERSION "1":
+                  INITIAL STEP "Missing"
+                  STEP "New":
+                    WAIT FOR EVENT "Packed"
+                END-WORKFLOW
+            """.trimIndent(),
+            "E273",
+        )
+    }
+
+    @Test fun `durable workflow wait is clean`() {
+        expectClean(
+            """
+                PROGRAM T
+                DEFINE DURABLE WORKFLOW "Order" VERSION "1":
+                  INITIAL STEP "New"
+                  STEP "New":
+                    WAIT FOR EVENT "Packed"
+                END-WORKFLOW
+                PROCEDURE Main:
+                  STOP RUN
+                END-PROCEDURE
+            """.trimIndent(),
+        )
+    }
+
+    @Test fun `job statements validate procedure shape runtime and schedule`() {
+        expectErrors(
+            """
+                PROGRAM T
+                DATA:
+                  runtime : TEXT = "wrong"
+                PROCEDURE WithArg USING value : TEXT:
+                  DISPLAY value
+                END-PROCEDURE
+                PROCEDURE Main:
+                  START JOB "Missing" USING runtime
+                  START JOB "WithArg" USING runtime
+                  SCHEDULE JOB "WithArg" USING runtime EVERY 42
+                END-PROCEDURE
+            """.trimIndent(),
+            "E260",
+            "E261",
+            "E262",
+            "E263",
+        )
+    }
+
     // -------------------------------------------------------------------------
     // Clean programs
     // -------------------------------------------------------------------------

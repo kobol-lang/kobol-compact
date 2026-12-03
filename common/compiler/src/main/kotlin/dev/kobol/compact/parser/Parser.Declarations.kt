@@ -215,6 +215,168 @@ internal fun Parser.parseTypeAlias(): TypeAliasDecl {
         return TypeAliasDecl(name, target, p)
     }
 
+// DEFINE FLOW "name":
+//   INITIAL STATE "name"
+//   STATE "name"
+//   FINAL STATE "name"
+//   ON "event" FROM "source" TO "target"
+// END-FLOW
+internal fun Parser.parseFlowDecl(): FlowDecl {
+    val p = currentPos()
+    expect(DEFINE, "Expected DEFINE")
+    expectKeyword("FLOW", "Expected FLOW after DEFINE")
+
+    val name = boundedFlowName(expectString("Expected flow name"), "Flow name")
+    expect(COLON, "Expected ':' after flow name")
+
+    val states = mutableListOf<FlowStateDecl>()
+    val transitions = mutableListOf<FlowTransitionDecl>()
+    var initialState: String? = null
+    var indented = false
+
+    if (match(INDENT)) indented = true
+    while (!check(EOF) && peek().value != "END-FLOW") {
+        if (indented && check(DEDENT) && peek(1).value == "END-FLOW") break
+        while (check(INDENT) || check(DEDENT)) {
+            advance()
+        }
+        if (isAtEnd() || peek().value == "END-FLOW") break
+
+        val itemPos = currentPos()
+        when {
+            matchKeywordValue("INITIAL") -> {
+                expectKeyword("STATE", "Expected STATE after INITIAL")
+                initialState = boundedFlowName(
+                    expectString("Expected initial state name"),
+                    "Initial state name",
+                )
+                states.add(FlowStateDecl(initialState, true, false, itemPos))
+            }
+            matchKeywordValue("FINAL") -> {
+                expectKeyword("STATE", "Expected STATE after FINAL")
+                val state = boundedFlowName(
+                    expectString("Expected final state name"),
+                    "Final state name",
+                )
+                states.add(FlowStateDecl(state, false, true, itemPos))
+            }
+            matchKeywordValue("STATE") -> {
+                val state = boundedFlowName(
+                    expectString("Expected state name"),
+                    "State name",
+                )
+                states.add(FlowStateDecl(state, false, false, itemPos))
+            }
+            match(ON) -> {
+                val event = boundedFlowName(
+                    expectString("Expected transition event"),
+                    "Event name",
+                )
+                expect(FROM, "Expected FROM after transition event")
+                val source = boundedFlowName(
+                    expectString("Expected transition source state"),
+                    "Source state name",
+                )
+                expect(TO, "Expected TO after transition source state")
+                val target = boundedFlowName(
+                    expectString("Expected transition target state"),
+                    "Target state name",
+                )
+                transitions.add(FlowTransitionDecl(event, source, target, itemPos))
+            }
+            else -> throw error(
+                "Expected INITIAL STATE, STATE, FINAL STATE, or ON in flow declaration",
+            )
+        }
+
+        if (states.size > MAX_FLOW_STATES) {
+            throw error("Flow '$name' exceeds $MAX_FLOW_STATES states")
+        }
+        if (transitions.size > MAX_FLOW_TRANSITIONS) {
+            throw error("Flow '$name' exceeds $MAX_FLOW_TRANSITIONS transitions")
+        }
+    }
+
+    if (indented && check(DEDENT)) advance()
+    expectKeyword("END-FLOW", "Expected END-FLOW after flow declaration")
+    return FlowDecl(name, initialState, states, transitions, p)
+}
+
+internal fun Parser.parseDurableWorkflowDecl(): DurableWorkflowDecl {
+    val p = currentPos()
+    expect(DEFINE, "Expected DEFINE")
+    expectKeyword("DURABLE", "Expected DURABLE after DEFINE")
+    expectKeyword("WORKFLOW", "Expected WORKFLOW after DURABLE")
+    val name = boundedFlowName(expectString("Expected durable workflow name"), "Workflow name")
+    expect(VERSION, "Expected VERSION after durable workflow name")
+    val version = boundedFlowName(
+        expectString("Expected durable workflow version string"),
+        "Workflow version",
+    )
+    expect(COLON, "Expected ':' after durable workflow version")
+
+    val inputs = mutableListOf<FieldDecl>()
+    val steps = mutableListOf<DurableWorkflowStep>()
+    var initialStep: String? = null
+    while (!check(EOF) && peek().value != "END-WORKFLOW") {
+        while (check(INDENT) || check(DEDENT)) advance()
+        if (check(EOF) || peek().value == "END-WORKFLOW") break
+        val itemPos = currentPos()
+        when {
+            match(INPUT) -> {
+                expect(COLON, "Expected ':' after INPUT")
+                if (!match(INDENT)) throw error("Expected indented durable workflow inputs")
+                while (!check(DEDENT) && !check(EOF)) {
+                    inputs.add(parseFieldDecl())
+                    while (check(INDENT) || check(DEDENT)) {
+                        if (check(DEDENT) && peek(1).value == "INITIAL") break
+                        if (check(DEDENT) && peek(1).value == "STEP") break
+                        advance()
+                    }
+                    if (check(DEDENT)) break
+                }
+                if (check(DEDENT)) advance()
+            }
+            matchKeywordValue("INITIAL") -> {
+                expectKeyword("STEP", "Expected STEP after INITIAL")
+                if (initialStep != null) {
+                    throw error("Durable workflow '$name' has more than one initial step")
+                }
+                initialStep = boundedFlowName(
+                    expectString("Expected initial step name"),
+                    "Initial step name",
+                )
+            }
+            matchKeywordValue("STEP") -> {
+                val stepName = boundedFlowName(
+                    expectString("Expected workflow step name"),
+                    "Workflow step name",
+                )
+                expect(COLON, "Expected ':' after workflow step name")
+                steps.add(DurableWorkflowStep(stepName, parseBlock(), itemPos))
+            }
+            else -> throw error(
+                "Expected INPUT, INITIAL STEP, or STEP in durable workflow declaration",
+            )
+        }
+    }
+
+    expectKeyword("END-WORKFLOW", "Expected END-WORKFLOW after durable workflow declaration")
+    return DurableWorkflowDecl(name, version, inputs, initialStep, steps, p)
+}
+
+private fun Parser.boundedFlowName(value: String, label: String): String {
+    val bytes = value.toByteArray(Charsets.UTF_8).size
+    if (bytes > MAX_FLOW_NAME_BYTES) {
+        throw error("$label exceeds $MAX_FLOW_NAME_BYTES UTF-8 bytes")
+    }
+    return value
+}
+
+private const val MAX_FLOW_NAME_BYTES = 256
+private const val MAX_FLOW_STATES = 4_096
+private const val MAX_FLOW_TRANSITIONS = 65_536
+
     // -------------------------------------------------------------------------
     // Constants
     // -------------------------------------------------------------------------

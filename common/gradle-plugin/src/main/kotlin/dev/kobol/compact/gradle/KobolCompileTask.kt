@@ -2,11 +2,15 @@ package dev.kobol.compact.gradle
 import dev.kobol.compact.BuildInfo
 
 import dev.kobol.compact.KobolCompiler
+import dev.kobol.compact.KobolHome
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.*
+import java.io.File
+import java.util.jar.JarFile
 
 /**
  * Compiles all `.kbl` files in [sourceDir] to JVM bytecode under [outputDir].
@@ -43,6 +47,12 @@ abstract class KobolCompileTask : DefaultTask() {
     @get:Input
     abstract val projectVersion: Property<String>
 
+    /**
+     * Compile classpath from the matching Java source set.
+     */
+    @get:Classpath
+    abstract val compileClasspath: ConfigurableFileCollection
+
     @TaskAction
     fun compile() {
         val src = sourceDir.orNull?.asFile
@@ -64,6 +74,17 @@ abstract class KobolCompileTask : DefaultTask() {
 
         logger.lifecycle("${BuildInfo.CLI}: compiling ${kblFiles.size} file(s) from $src → $out")
 
+        if (kblFiles.any { FLOW_DECLARATION.containsMatchIn(it.readText()) } &&
+            compileClasspath.files.none(::containsFlowDefinition)
+        ) {
+            throw GradleException(
+                "Kobol flow sources require the explicit dependency " +
+                    "'dev.kobol.flow:kobol-flow-core:<version>'"
+            )
+        }
+
+        KobolHome.interopClasspath = compileClasspath.files.map { it.absolutePath }
+
         val result = KobolCompiler.compile(
             sourceFiles = kblFiles,
             outputDir   = out,
@@ -79,6 +100,19 @@ abstract class KobolCompileTask : DefaultTask() {
         }
 
         logger.lifecycle("${BuildInfo.CLI}: compiled ${result.outputFiles.size} class file(s)")
+    }
+
+    private fun containsFlowDefinition(file: File): Boolean =
+        when {
+            file.isDirectory -> File(file, FLOW_DEFINITION_CLASS).isFile
+            file.isFile && file.extension.equals("jar", ignoreCase = true) ->
+                JarFile(file).use { it.getJarEntry(FLOW_DEFINITION_CLASS) != null }
+            else -> false
+        }
+
+    private companion object {
+        val FLOW_DECLARATION = Regex("""(?im)^\s*DEFINE\s+FLOW\b""")
+        const val FLOW_DEFINITION_CLASS = "dev/kobol/flow/FlowDefinition.class"
     }
 }
 

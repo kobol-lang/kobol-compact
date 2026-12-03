@@ -2,6 +2,7 @@ package dev.kobol.compact.semantic
 
 import dev.kobol.compact.lexer.SourcePosition
 import dev.kobol.compact.parser.ast.Expression
+import dev.kobol.compact.parser.ast.FlowDecl
 
 // =============================================================================
 //  Kobol runtime type system
@@ -95,6 +96,12 @@ sealed class Symbol {
         override val name: String,
         val type: KobolType,
         val value: Any,
+        override val pos: SourcePosition,
+    ) : Symbol()
+
+    data class FlowSymbol(
+        override val name: String,
+        val declaration: FlowDecl,
         override val pos: SourcePosition,
     ) : Symbol()
 
