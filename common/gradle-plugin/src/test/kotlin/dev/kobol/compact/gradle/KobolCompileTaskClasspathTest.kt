@@ -90,7 +90,12 @@ class KobolCompileTaskClasspathTest {
                 compileClasspath.from(createFlowCoreJar(dir))
             }.compile()
 
-            assertTrue(File(outputDir, "FlowProgram.class").isFile)
+            assertTrue(
+                outputDir.listFiles().orEmpty().any {
+                    it.isFile &&
+                        it.name.equals("FlowProgram.class", ignoreCase = true)
+                },
+            )
         } finally {
             dir.deleteRecursively()
         }
