@@ -36,7 +36,7 @@ authority. `docs/LANGUAGE_SPEC.md` is a local snapshot used by drift tests.
 | `common/stdlib` | HTTP, JSON, XML, JDBC, MongoDB, Redis, text/math helpers |
 | `common/gradle-plugin` | Gradle plugin implementation shared by both ids |
 | `targets/j8`, `targets/j17` | Target modules, adapters, facades |
-| `examples/` | Three shipped smoke programs used by compiler tests |
+| `examples/` | Three shipped release smoke programs mirrored into `kobol-tutorial` |
 | `build-logic/convention` | Target profile and generated `BuildInfo` |
 | `docs/adr` | Architecture decisions |
 
@@ -113,8 +113,10 @@ Floor JVMs are the real gate. Java 21 is forward-compatibility proof.
 
 ## Tutorials
 
-Tutorial material is not published in this repo. Only `examples/` ships. No
-lesson tree, harness, or tutorial output is tracked.
+All tutorials, examples, flow samples, and verification output live in the
+workspace-level [`kobol-tutorial`](../kobol-tutorial/README.md) directory.
+Compact release smoke programs stay in `examples/` because standalone release
+jobs must not depend on sibling repositories.
 
 ## Compatibility promise
 
