@@ -4,8 +4,8 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":targets:j8:runtime"))
-    implementation(project(":targets:j8:stdlib"))
+    implementation(project(":targets:j8:runtime-8"))
+    implementation(project(":targets:j8:stdlib-8"))
 
     implementation(libs.asm.core)
     implementation(libs.asm.util)

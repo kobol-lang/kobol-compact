@@ -4,13 +4,13 @@ Status: Accepted. Date: 2026-11-27.
 
 ## Decision
 
-Common Kotlin sources live under `common/` in package `dev.kobol.compact.*`.
+Common Kotlin sources live under `common/` in package `org.kobol_lang.compact.*`.
 Gradle compiles those sources twice, once per target toolchain. Both targets
-read a generated `dev.kobol.compact.BuildInfo` object for identity, bytecode
+read a generated `org.kobol_lang.compact.BuildInfo` object for identity, bytecode
 level, dependency versions, and transport defaults.
 
 Target-specific code lives under `targets/j8/` and `targets/j17/`. Facades are
-thin `main` entry points in `dev.kobol8` and `dev.kobol17`.
+thin `main` entry points in `org.kobol_lang8` and `org.kobol_lang17`.
 
 ## Target profile
 
@@ -20,7 +20,7 @@ thin `main` entry points in `dev.kobol8` and `dev.kobol17`.
 | Bytecode major | 52 | 61 |
 | CLI | `kobol-8` | `kobol-17` |
 | Compiler jar | `kobolc-8.jar` | `kobolc-17.jar` |
-| Plugin id | `dev.kobol8` | `dev.kobol17` |
+| Plugin id | `org.kobol_lang8` | `org.kobol_lang17` |
 | HTTP default | `HttpURLConnection` | `java.net.http.HttpClient` |
 | PATCH default | `POST` + override header | direct `PATCH` |
 | Javalin | 4.6.8 | 7.2.2 |

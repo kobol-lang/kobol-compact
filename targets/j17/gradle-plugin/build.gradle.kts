@@ -7,8 +7,8 @@ plugins {
 gradlePlugin {
     plugins {
         create("kobol17") {
-            id = "dev.kobol17"
-            implementationClass = "dev.kobol.compact.gradle.KobolPlugin"
+            id = "org.kobol-lang17"
+            implementationClass = "org.kobol_lang.compact.gradle.KobolPlugin"
             displayName = "Kobol 17 Gradle Plugin"
             description = "Compiles Kobol (.kbl) sources to Java 17-compatible JVM bytecode."
             tags = listOf("kobol", "cobol", "jvm", "compiler", "language", "java17")
@@ -17,7 +17,7 @@ gradlePlugin {
 }
 
 dependencies {
-    implementation(project(":targets:j17:compiler"))
+    implementation(project(":targets:j17:compiler-17"))
 
     testImplementation(gradleTestKit())
     testImplementation(kotlin("test"))

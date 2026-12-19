@@ -5,17 +5,17 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":targets:j8:compiler"))
+    implementation(project(":targets:j8:compiler-8"))
 }
 
 application {
-    mainClass.set("dev.kobol8.MainKt")
+    mainClass.set("org.kobol_lang8.MainKt")
 }
 
 tasks.jar {
     archiveFileName.set("kobolc-8.jar")
     manifest {
-        attributes["Main-Class"] = "dev.kobol8.MainKt"
+        attributes["Main-Class"] = "org.kobol_lang8.MainKt"
     }
     from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE

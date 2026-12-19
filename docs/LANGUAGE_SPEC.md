@@ -362,11 +362,11 @@ from a source state.
 Names are limited to 256 UTF-8 bytes. A flow is limited to 4,096 states and 65,536 transitions.
 The compiler never truncates a value to satisfy these limits.
 
-`DEFINE FLOW` lowers to an immutable `dev.kobol.flow.FlowDefinition` static field. It creates
+`DEFINE FLOW` lowers to an immutable `org.kobol_lang.flow.FlowDefinition` static field. It creates
 no global runtime, hidden singleton, process-wide state machine, or background thread.
 
 Projects that use `DEFINE FLOW` must declare the latest compatible
-`dev.kobol.flow:kobol-flow-core` artifact. `AWAIT future INTO result` is unchanged.
+`org.kobol-lang.flow:kobol-flow-core` artifact. `AWAIT future INTO result` is unchanged.
 
 ### 5.4 Starting and Driving a Flow
 
@@ -393,7 +393,7 @@ send-event = "SEND" "EVENT" expression
 ```
 
 `START FLOW` lowers to `FlowRuntime.start(FlowDefinition)`. The runtime expression must implement
-`dev.kobol.flow.FlowRuntime`. When present, `GIVING` stores that same runtime instance.
+`org.kobol_lang.flow.FlowRuntime`. When present, `GIVING` stores that same runtime instance.
 
 `SEND EVENT` lowers to `FlowRuntime.send(String)`. The event must be `TEXT`. When present,
 `GIVING` must be `BOOLEAN`. An unmatched event returns `FALSE`; it does not reset, stop, or
@@ -460,7 +460,7 @@ The job name selects a procedure in the current program. That procedure must:
 2. Take no parameters.
 3. Return no value.
 
-The runtime expression must implement `dev.kobol.flow.JobRuntime`. The schedule expression
+The runtime expression must implement `org.kobol_lang.flow.JobRuntime`. The schedule expression
 must be `TEXT`; schedule syntax remains adapter-specific.
 
 The compiler creates one immutable static `JobDefinition` per referenced procedure. Its handler
@@ -2986,7 +2986,7 @@ without requiring `kobol.toml`.
 ```kotlin
 // build.gradle.kts
 plugins {
-    id("dev.kobol") version "1.0.0"
+    id("org.kobol_lang") version "1.0.0"
 }
 
 kobol {
@@ -3018,7 +3018,7 @@ Gradle tasks added by the plugin:
 This enables mixed Kotlin+**Kobol** projects in the same build, sharing Gradle's
 dependency graph, Nexus/Artifactory configuration, and CI pipeline.
 
-Published to the **Gradle Plugin Portal** under the ID `dev.kobol`.
+Published to the **Gradle Plugin Portal** under the ID `org.kobol_lang`.
 
 ---
 

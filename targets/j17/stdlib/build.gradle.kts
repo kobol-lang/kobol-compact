@@ -4,7 +4,7 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":targets:j17:runtime"))
+    implementation(project(":targets:j17:runtime-17"))
     implementation(libs.javalin17)
     implementation(libs.okhttp)
 

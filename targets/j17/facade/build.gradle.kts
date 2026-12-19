@@ -5,17 +5,17 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":targets:j17:compiler"))
+    implementation(project(":targets:j17:compiler-17"))
 }
 
 application {
-    mainClass.set("dev.kobol17.MainKt")
+    mainClass.set("org.kobol_lang17.MainKt")
 }
 
 tasks.jar {
     archiveFileName.set("kobolc-17.jar")
     manifest {
-        attributes["Main-Class"] = "dev.kobol17.MainKt"
+        attributes["Main-Class"] = "org.kobol_lang17.MainKt"
     }
     from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE

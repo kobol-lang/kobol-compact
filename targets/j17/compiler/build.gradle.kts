@@ -4,8 +4,8 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":targets:j17:runtime"))
-    implementation(project(":targets:j17:stdlib"))
+    implementation(project(":targets:j17:runtime-17"))
+    implementation(project(":targets:j17:stdlib-17"))
 
     implementation(libs.asm.core)
     implementation(libs.asm.util)

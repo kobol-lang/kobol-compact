@@ -10,7 +10,7 @@ val h2Version = if (targetId == "8") "1.4.200" else "2.5.252"
 val defaultHttpTransport = if (targetId == "8") "jdk" else "java11"
 val patchMarker = if (targetId == "8") "PATCH" else "none"
 
-group = "dev.kobol$targetId"
+group = "org.kobol-lang.compact"
 version = rootProject.property("kobolVersion") as String
 
 kotlin {
@@ -18,15 +18,16 @@ kotlin {
 }
 
 val commonRoot = rootProject.layout.projectDirectory.dir("common")
+val moduleName = project.name.removeSuffix("-$targetId")
 
 fun addCommonSource(sourceSetName: String) {
-    val dir = commonRoot.dir(project.name).dir("src/$sourceSetName/kotlin")
+    val dir = commonRoot.dir(moduleName).dir("src/$sourceSetName/kotlin")
     if (dir.asFile.exists()) {
         kotlin.sourceSets.named(sourceSetName) { kotlin.srcDir(dir) }
     }
 }
 
-if (project.name != "facade") {
+if (moduleName != "facade") {
     addCommonSource("main")
     addCommonSource("test")
 }
@@ -37,11 +38,11 @@ val generateBuildInfo by tasks.registering {
     inputs.property("version", project.version.toString())
     outputs.dir(generatedBuildInfo)
     doLast {
-        val file = generatedBuildInfo.get().file("dev/kobol/compact/BuildInfo.kt").asFile
+        val file = generatedBuildInfo.get().file("org/kobol_lang/compact/BuildInfo.kt").asFile
         file.parentFile.mkdirs()
         file.writeText(
             """
-            package dev.kobol.compact
+            package org.kobol_lang.compact
 
             /**
              * Target identity and feature profile.
@@ -53,7 +54,7 @@ val generateBuildInfo by tasks.registering {
                 const val CLI = "kobol-$targetId"
                 const val COMPILER = "kobolc-$targetId"
                 const val COMPILER_JAR = "kobolc-$targetId.jar"
-                const val GROUP = "dev.kobol$targetId"
+                const val GROUP = "org.kobol-lang.compact"
                 const val RUNTIME_ARTIFACT = "runtime-$targetId"
                 const val STDLIB_ARTIFACT = "stdlib-$targetId"
                 const val RUNTIME_JAR = "kobol-runtime-$targetId.jar"
@@ -74,3 +75,6 @@ val generateBuildInfo by tasks.registering {
 
 kotlin.sourceSets.named("main") { kotlin.srcDir(generatedBuildInfo) }
 tasks.named("compileKotlin") { dependsOn(generateBuildInfo) }
+tasks.matching { it.name.endsWith("SourcesJar", ignoreCase = true) }.configureEach {
+    dependsOn(generateBuildInfo)
+}

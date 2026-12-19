@@ -44,15 +44,15 @@ authority. `docs/LANGUAGE_SPEC.md` is a local snapshot used by drift tests.
 
 | Item | kobol-8 | kobol-17 |
 | --- | --- | --- |
-| Package root | `dev.kobol.compact.*` | `dev.kobol.compact.*` |
-| CLI facade | `dev.kobol8.MainKt` | `dev.kobol17.MainKt` |
+| Package root | `org.kobol_lang.compact.*` | `org.kobol_lang.compact.*` |
+| CLI facade | `org.kobol_lang8.MainKt` | `org.kobol_lang17.MainKt` |
 | CLI | `kobol-8` | `kobol-17` |
 | Compiler jar | `kobolc-8.jar` | `kobolc-17.jar` |
 | Runtime jar | `kobol-runtime-8.jar` | `kobol-runtime-17.jar` |
 | Stdlib jar | `kobol-stdlib-8.jar` | `kobol-stdlib-17.jar` |
 | Plugin jar | `kobol-gradle-plugin-8.jar` | `kobol-gradle-plugin-17.jar` |
-| Plugin id | `dev.kobol8` | `dev.kobol17` |
-| Coordinates | `dev.kobol8:*` | `dev.kobol17:*` |
+| Plugin id | `org.kobol_lang8` | `org.kobol_lang17` |
+| Coordinates | `org.kobol-lang.compact:*-8` | `org.kobol-lang.compact:*-17` |
 | Home env | `KOBOL_8_HOME` | `KOBOL_17_HOME` |
 | Bytecode | major 52 | major 61 |
 
@@ -86,7 +86,7 @@ Pinned: Gradle 8.14.8, Foojay 0.9.0, Kotlin 2.4.21, ASM 9.11.1, JUnit Jupiter
 5.14.5, Platform 1.14.5, MongoDB 5.15.0, Jedis 8.1.0, SLF4J 2.0.20, OkHttp
 4.12.0. Target-only pins live in `gradle/libs.versions.toml`.
 
-`verifyBytecode` checks every shipped jar. Classes under `dev/kobol/compact/`
+`verifyBytecode` checks every shipped jar. Classes under `org/kobol_lang/compact/`
 must match the target major exactly. No class may exceed the target major. No
 `module-info.class` may enter the Java 8 artifact.
 
@@ -94,11 +94,33 @@ must match the target major exactly. No class may exceed the target major. No
 archive carries the CLI fat jar, runtime, stdlib, compiler and plugin jars,
 README, ADRs, and license texts.
 
+Maven Central artifacts use `org.kobol-lang.compact` for both targets:
+
+```text
+org.kobol-lang.compact:runtime-8
+org.kobol-lang.compact:stdlib-8
+org.kobol-lang.compact:compiler-8
+org.kobol-lang.compact:kobolc-8
+
+org.kobol-lang.compact:runtime-17
+org.kobol-lang.compact:stdlib-17
+org.kobol-lang.compact:compiler-17
+org.kobol-lang.compact:kobolc-17
+```
+
+Gradle plugin marker artifacts use plugin IDs `org.kobol-lang8` and
+`org.kobol-lang17`, so they remain release-archive and Maven Local artifacts.
+They are not uploaded to the `org.kobol-lang.compact` Central namespace.
+Plugin Portal publication is a separate future release gate.
+
+Maven Central publication runs only for tags that exactly match `kobolVersion`.
+Snapshot tags publish to Central Snapshots. Release tags publish to Central Portal.
+
 Install one CLI locally:
 
 ```powershell
-.\gradlew.bat :targets:j8:facade:installLocal
-.\gradlew.bat :targets:j17:facade:installLocal
+.\gradlew.bat :targets:j8:facade-8:installLocal
+.\gradlew.bat :targets:j17:facade-17:installLocal
 ```
 
 ## Test

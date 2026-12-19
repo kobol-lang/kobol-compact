@@ -7,8 +7,8 @@ plugins {
 gradlePlugin {
     plugins {
         create("kobol8") {
-            id = "dev.kobol8"
-            implementationClass = "dev.kobol.compact.gradle.KobolPlugin"
+            id = "org.kobol-lang8"
+            implementationClass = "org.kobol_lang.compact.gradle.KobolPlugin"
             displayName = "Kobol 8 Gradle Plugin"
             description = "Compiles Kobol (.kbl) sources to Java 8-compatible JVM bytecode."
             tags = listOf("kobol", "cobol", "jvm", "compiler", "language", "java8")
@@ -17,7 +17,7 @@ gradlePlugin {
 }
 
 dependencies {
-    implementation(project(":targets:j8:compiler"))
+    implementation(project(":targets:j8:compiler-8"))
 
     testImplementation(gradleTestKit())
     testImplementation(kotlin("test"))

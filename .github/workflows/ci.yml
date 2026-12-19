@@ -15,7 +15,7 @@ jobs:
           java-version: '21'
       - name: Build both targets
         shell: pwsh
-        run: .\gradlew.bat clean build verifyBytecode releaseArchives --console=plain
+        run: .\gradlew.bat clean build verifyBytecode releaseArchives publishToMavenLocal --max-workers=1 --console=plain
       - name: Upload kobol-8 CLI
         uses: actions/upload-artifact@v7
         with:
