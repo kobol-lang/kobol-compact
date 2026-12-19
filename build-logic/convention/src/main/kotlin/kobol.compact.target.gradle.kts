@@ -78,3 +78,7 @@ tasks.named("compileKotlin") { dependsOn(generateBuildInfo) }
 tasks.matching { it.name.endsWith("SourcesJar", ignoreCase = true) }.configureEach {
     dependsOn(generateBuildInfo)
 }
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    maxParallelForks = 1
+}
