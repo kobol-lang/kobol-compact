@@ -118,7 +118,8 @@ jobs:
             throw "Compile failed: $compile"
           }
 
-          $run = & $java -cp "$out:$jar" HelloWorld 2>&1 | Out-String
+          $classpath = "$out$([IO.Path]::PathSeparator)$jar"
+          $run = & $java -cp $classpath HelloWorld 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or $run -notmatch 'Hello, World!') {
             throw "Run failed: $run"
           }
