@@ -7,6 +7,12 @@ and dependency pins are the only differences.
 Use this repo when deployment cannot move to Java 21. The Java 21 line lives in
 [kobol-lang/kobol](https://github.com/kobol-lang/kobol) and stays separate.
 
+VS Code and Open VSX use the shared
+[Kobol Language Support](https://marketplace.visualstudio.com/items?itemName=kobol-lang.kobol-language-support)
+extension. Set `kobol.runtimeTarget` to `8` or `17`; the extension selects the
+matching Compact compiler and language server. A duplicate Compact extension
+is intentionally not published because both tools own the same `.kbl` language.
+
 Kobol (with a K) is inspired by COBOL. It is not COBOL: not a dialect, not source
 compatible, and not affiliated with a COBOL vendor or standards body.
 
