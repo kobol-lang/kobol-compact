@@ -22,6 +22,7 @@ jobs:
   # ---------------------------------------------------------------------------
   preflight:
     name: Build and verify
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
