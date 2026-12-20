@@ -9,6 +9,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: kobol-lang/kobol-vscode-extension
+          path: kobol-vscode-extension
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
