@@ -239,9 +239,9 @@ jobs:
             if ($hash -notmatch '^[0-9a-f]{64}$') { throw "Bad SHA-256 for ${asset}: $hash" }
 
             $file = "Formula/kobol-$target.rb"
-            $text = (Get-Content -LiteralPath $file -Raw)
-              .Replace('PLACEHOLDER_VERSION', $version)
-              .Replace('PLACEHOLDER_SHA256', $hash)
+            $text = Get-Content -LiteralPath $file -Raw
+            $text = $text.Replace('PLACEHOLDER_VERSION', $version)
+            $text = $text.Replace('PLACEHOLDER_SHA256', $hash)
             [IO.File]::WriteAllText(
               (Join-Path $pwd $file),
               $text,
