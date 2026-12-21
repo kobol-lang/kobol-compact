@@ -214,6 +214,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Verify Homebrew token
+        run: test -n "$TAP_TOKEN"
+
       - name: Download checksums
         run: |
           curl -fsSL -o SHA256SUMS.txt \
@@ -248,7 +251,6 @@ jobs:
           }
 
       - name: Push formulae to tap
-        if: env.TAP_TOKEN != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -267,10 +269,6 @@ jobs:
             Write-Host 'Formulae already current; nothing to push.'
           }
 
-      - name: Skip notice
-        if: env.TAP_TOKEN == ''
-        run: echo "HOMEBREW_TAP_TOKEN not set; formulae were stamped but not pushed."
-
   # ---------------------------------------------------------------------------
   # 5. Stamp, pack, and push two download-only Chocolatey packages.
   #    Needs secret: CHOCO_API_KEY (push token from chocolatey.org).
@@ -284,6 +282,10 @@ jobs:
       CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Verify Chocolatey token
+        shell: pwsh
+        run: if (-not $env:CHOCO_API_KEY) { throw "CHOCO_API_KEY is required for stable releases" }
 
       - name: Download release archives
         uses: actions/download-artifact@v8
@@ -325,7 +327,6 @@ jobs:
           retention-days: 1
 
       - name: Push packages
-        if: env.CHOCO_API_KEY != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -333,10 +334,6 @@ jobs:
             choco push $_.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCO_API_KEY
             if ($LASTEXITCODE -ne 0) { throw "choco push failed for $($_.Name)" }
           }
-
-      - name: Skip notice
-        if: env.CHOCO_API_KEY == ''
-        run: echo "CHOCO_API_KEY not set; packages were packed but not pushed."
 
   # ---------------------------------------------------------------------------
   # 6. Publish two JVM images to GHCR. No native image, no OpenJ9 variant.

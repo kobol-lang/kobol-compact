@@ -117,7 +117,8 @@ org.kobol-lang.compact:kobolc-17
 Gradle plugin marker artifacts use plugin IDs `org.kobol-lang8` and
 `org.kobol-lang17`, so they remain release-archive and Maven Local artifacts.
 They are not uploaded to the `org.kobol-lang.compact` Central namespace.
-Plugin Portal publication is a separate future release gate.
+Plugin Portal publication is excluded from the `0.1.6` release scope.
+Add a Portal workflow before claiming the three Gradle plugins are published.
 
 Maven Central publication runs only for tags that exactly match `kobolVersion`.
 Snapshot tags publish to Central Snapshots. Release tags publish to Central Portal.
