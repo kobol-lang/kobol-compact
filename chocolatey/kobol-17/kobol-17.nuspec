@@ -13,7 +13,7 @@
     <docsUrl>https://github.com/kobol-lang/kobol-compact/blob/main/README.md</docsUrl>
     <bugTrackerUrl>https://github.com/kobol-lang/kobol-compact/issues</bugTrackerUrl>
     <licenseUrl>https://github.com/kobol-lang/kobol-compact/blob/main/LICENSE</licenseUrl>
-    <iconUrl>https://raw.githubusercontent.com/kobol-lang/kobol/main/assets/logo-128.png</iconUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/kobol-lang/kobol@v0.1.6/assets/logo-128.png</iconUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <copyright>2026 Vikram G Palakurthi</copyright>
 
