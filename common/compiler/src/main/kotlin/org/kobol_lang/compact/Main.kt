@@ -327,7 +327,7 @@ private fun watchAndCompile(source: File, options: CompilerOptions) {
 
 private fun printUsage() {
     println("""
-        Kobol 8 $VERSION  —  A modern COBOL-inspired language for the JVM
+        Kobol ${BuildInfo.TARGET_ID} $VERSION  —  A modern COBOL-inspired language for the JVM
 
         Project commands (requires kobol.toml in current directory):
           ${BuildInfo.CLI} new <name>           Scaffold a new project

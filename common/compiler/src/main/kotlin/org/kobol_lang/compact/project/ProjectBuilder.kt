@@ -339,7 +339,7 @@ object ProjectBuilder {
             source-dir  = "src/main"
             test-dir    = "src/test"
             output-dir  = "build"
-            java-target = "8"
+            java-target = "${BuildInfo.TARGET_ID}"
             fat-jar     = true
 
             [dependencies]
@@ -358,9 +358,9 @@ object ProjectBuilder {
 
         println("${BuildInfo.CLI}: created project '$projectName'")
         val hint = if (template == "lib" || template == "library")
-            "  cd $projectName && kobol build && kobol publish"
+            "  cd $projectName && ${BuildInfo.CLI} build && ${BuildInfo.CLI} publish"
         else
-            "  cd $projectName && kobol build && kobol run"
+            "  cd $projectName && ${BuildInfo.CLI} build && ${BuildInfo.CLI} run"
         println(hint)
     }
 
@@ -436,7 +436,7 @@ object ProjectBuilder {
             source-dir  = "src/main"
             test-dir    = "src/test"
             output-dir  = "build"
-            java-target = "8"
+            java-target = "${BuildInfo.TARGET_ID}"
             fat-jar     = false
             library     = true
 
@@ -453,7 +453,7 @@ object ProjectBuilder {
               RETURN "Hello, {name}!"
             END-PROCEDURE
 
-            EXPORT PROCEDURE Sum USING a : INTEGER, b : INTEGER RETURNING INTEGER:
+            EXPORT PROCEDURE AddNumbers USING a : INTEGER, b : INTEGER RETURNING INTEGER:
               RETURN a + b
             END-PROCEDURE
         """.trimIndent())
@@ -463,9 +463,9 @@ object ProjectBuilder {
 
             PROCEDURE ${className}Test:
               LET result : TEXT = Greet("World")
-              ASSERT result = "Hello, World!" MESSAGE "Greet failed"
-              LET total : INTEGER = Sum(2, 3)
-              ASSERT total = 5 MESSAGE "Sum failed"
+              ASSERT result = "Hello, World!"
+              LET total : INTEGER = AddNumbers(2, 3)
+              ASSERT total = 5
               DISPLAY "All tests passed"
             END-PROCEDURE
         """.trimIndent())
