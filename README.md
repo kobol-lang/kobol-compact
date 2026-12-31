@@ -1,4 +1,8 @@
-# Kobol Compact
+<p align="center">
+  <img src="https://raw.githubusercontent.com/kobol-lang/kobol/main/assets/logo.svg" alt="Kobol" width="120">
+</p>
+
+<h1 align="center">Kobol Compact</h1>
 
 Kobol Compact ships one language on two JVM floors: Java 8 and Java 17. A single
 compiler source tree builds both distributions. Target adapters, CLI identity,
@@ -42,7 +46,7 @@ authority. `docs/LANGUAGE_SPEC.md` is a local snapshot used by drift tests.
 | `common/stdlib` | HTTP, JSON, XML, JDBC, MongoDB, Redis, text/math helpers |
 | `common/gradle-plugin` | Gradle plugin implementation shared by both ids |
 | `targets/j8`, `targets/j17` | Target modules, adapters, facades |
-| `examples/` | Three shipped release smoke programs mirrored into `kobol-tutorial` |
+| `.github/fixtures/` | Private smoke programs used by standalone release jobs |
 | `build-logic/convention` | Target profile and generated `BuildInfo` |
 | `docs/adr` | Architecture decisions |
 
@@ -114,6 +118,40 @@ org.kobol-lang.compact:compiler-17
 org.kobol-lang.compact:kobolc-17
 ```
 
+## Install
+
+Kobol Compact **0.1.7** is available for both Java 8 and Java 17 targets
+through Homebrew, Chocolatey, Docker, direct GitHub releases, and Maven Central.
+
+```bash
+# Homebrew
+brew tap kobol-lang/tap
+brew install kobol-8
+brew install kobol-17
+```
+
+```powershell
+# Chocolatey
+choco install kobol-8
+choco install kobol-17
+```
+
+Download `kobol-8-0.1.7.zip` or `kobol-17-0.1.7.zip` directly from the
+[Kobol Compact releases page](https://github.com/kobol-lang/kobol-compact/releases),
+or run the published container images:
+
+```bash
+docker pull ghcr.io/kobol-lang/kobol-8:0.1.7
+docker pull ghcr.io/kobol-lang/kobol-17:0.1.7
+```
+
+The Compact CLIs and compiled programs require a compatible JVM. Use Java 8 or
+later for `kobol-8`, and Java 17 or later for `kobol-17`.
+
+The source `Formula/` and `chocolatey/` directories contain package-release
+definitions and templates. Release automation may stamp their versions and
+checksums, so checked-in placeholders may differ from the live packages.
+
 Gradle plugin marker artifacts use plugin IDs `org.kobol-lang8` and
 `org.kobol-lang17`, so they remain release-archive and Maven Local artifacts.
 They are not uploaded to the `org.kobol-lang.compact` Central namespace.
@@ -142,10 +180,10 @@ Floor JVMs are the real gate. Java 21 is forward-compatibility proof.
 
 ## Tutorials
 
-All tutorials, examples, flow samples, and verification output live in the
-workspace-level [`kobol-tutorial`](../kobol-tutorial/README.md) directory.
-Compact keeps only a private `.github/fixtures` smoke program so standalone
-release jobs do not depend on sibling repositories.
+Public tutorials, examples, flow samples, and verification output live in the
+separate [`kobol-tutorial`](https://github.com/kobol-lang/kobol-tutorial)
+repository. Compact keeps only a private `.github/fixtures` smoke program so
+standalone release jobs do not depend on sibling checkouts.
 
 ## Compatibility promise
 
