@@ -1,0 +1,6 @@
+PROGRAM HelloWorld
+
+PROCEDURE Main:
+  DISPLAY "Hello, World!"
+  STOP RUN
+END-PROCEDURE

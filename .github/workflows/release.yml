@@ -118,7 +118,7 @@ jobs:
           $out = Join-Path $stage 'out'
           $java = Join-Path $env:JAVA_HOME 'bin/java'
 
-          $compile = & $java -jar $jar examples/hello-world.kbl -o $out 2>&1 | Out-String
+          $compile = & $java -jar $jar .github/fixtures/hello-world.kbl -o $out 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or $compile -notmatch 'compiled to') {
             throw "Compile failed: $compile"
           }

@@ -168,6 +168,7 @@ object ProjectBuilder {
         is org.kobol_lang.compact.parser.ast.TypeSpec.SmallIntType -> KobolType.SmallIntType
         is org.kobol_lang.compact.parser.ast.TypeSpec.BooleanType  -> KobolType.BooleanType
         is org.kobol_lang.compact.parser.ast.TypeSpec.TextType     -> KobolType.TextType(spec.maxLength)
+        is org.kobol_lang.compact.parser.ast.TypeSpec.BytesType    -> KobolType.BytesType
         is org.kobol_lang.compact.parser.ast.TypeSpec.DecimalType  -> KobolType.DecimalType(spec.precision, spec.scale)
         is org.kobol_lang.compact.parser.ast.TypeSpec.MoneyType    -> KobolType.MoneyType(spec.precision, spec.scale)
         is org.kobol_lang.compact.parser.ast.TypeSpec.DateType     -> KobolType.DateType

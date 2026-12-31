@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * End-to-end tests for the shipped example programs in `examples/`.
+ * End-to-end tests for private copies of the tutorial examples.
  *
  * Unlike [JvmIntegrationTest], these compile the *actual* example sources and run
  * each in a **separate JVM** — required because the examples call STOP RUN
@@ -37,7 +37,7 @@ class ExampleProgramsTest {
     }
 
     private fun exampleFile(name: String): File {
-        val f = File(repoRoot(), "examples/$name")
+        val f = File(repoRoot(), "common/compiler/src/test/resources/examples/$name")
         assertTrue(f.exists(), "Example source not found: ${f.absolutePath}")
         return f
     }

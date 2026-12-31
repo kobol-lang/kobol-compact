@@ -1,6 +1,8 @@
 package org.kobol_lang.compact.codegen
 
 import org.kobol_lang.compact.parser.ast.RecordMetricStatement
+import org.kobol_lang.compact.parser.ast.CheckHealthStatement
+import org.kobol_lang.compact.parser.ast.WriteAuditStatement
 import org.kobol_lang.compact.parser.ast.WithOperationStatement
 import org.kobol_lang.compact.semantic.KobolType
 import org.objectweb.asm.Label
@@ -145,6 +147,39 @@ internal fun AsmEmitter.emitRecordMetric(
         "org/kobol_lang/observe/Counter",
         "add",
         "(J)V",
+        true,
+    )
+}
+
+internal fun AsmEmitter.emitCheckHealth(
+    context: AsmEmitter.MethodContext,
+    statement: CheckHealthStatement,
+) {
+    emitExpr(context, statement.registry)
+    context.mv.visitTypeInsn(CHECKCAST, "org/kobol_lang/observe/HealthRegistry")
+    context.mv.visitMethodInsn(
+        INVOKEVIRTUAL,
+        "org/kobol_lang/observe/HealthRegistry",
+        "report",
+        "()Lorg/kobol_lang/observe/HealthReport;",
+        false,
+    )
+    emitStore(context, statement.giving)
+}
+
+internal fun AsmEmitter.emitWriteAudit(
+    context: AsmEmitter.MethodContext,
+    statement: WriteAuditStatement,
+) {
+    emitExpr(context, statement.sink)
+    context.mv.visitTypeInsn(CHECKCAST, "org/kobol_lang/observe/AuditSink")
+    emitExpr(context, statement.event)
+    context.mv.visitTypeInsn(CHECKCAST, "org/kobol_lang/observe/AuditEvent")
+    context.mv.visitMethodInsn(
+        INVOKEINTERFACE,
+        "org/kobol_lang/observe/AuditSink",
+        "record",
+        "(Lorg/kobol_lang/observe/AuditEvent;)V",
         true,
     )
 }

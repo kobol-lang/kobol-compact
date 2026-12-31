@@ -117,7 +117,7 @@ org.kobol-lang.compact:kobolc-17
 Gradle plugin marker artifacts use plugin IDs `org.kobol-lang8` and
 `org.kobol-lang17`, so they remain release-archive and Maven Local artifacts.
 They are not uploaded to the `org.kobol-lang.compact` Central namespace.
-Plugin Portal publication is excluded from the `0.1.6` release scope.
+Plugin Portal publication is excluded from the `0.1.7` release scope.
 Add a Portal workflow before claiming the three Gradle plugins are published.
 
 Maven Central publication runs only for tags that exactly match `kobolVersion`.
@@ -133,7 +133,7 @@ Install one CLI locally:
 ## Test
 
 CI builds both targets, runs unit tests, checks bytecode gates, assembles both
-archives, then compiles and runs `examples/hello-world.kbl`:
+archives, then compiles and runs an internal release smoke fixture:
 
 - kobol-8 on Java 8, 11, 17, and 21.
 - kobol-17 on Java 17 and 21.
@@ -144,8 +144,8 @@ Floor JVMs are the real gate. Java 21 is forward-compatibility proof.
 
 All tutorials, examples, flow samples, and verification output live in the
 workspace-level [`kobol-tutorial`](../kobol-tutorial/README.md) directory.
-Compact release smoke programs stay in `examples/` because standalone release
-jobs must not depend on sibling repositories.
+Compact keeps only a private `.github/fixtures` smoke program so standalone
+release jobs do not depend on sibling repositories.
 
 ## Compatibility promise
 

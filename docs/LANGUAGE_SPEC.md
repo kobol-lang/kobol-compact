@@ -471,6 +471,36 @@ submissions reuse that definition.
 `JobRuntime.schedule(JobDefinition, schedule)`. The compiler does not create a scheduler,
 storage provider, worker, retry policy, or database.
 
+### 5.7 Native Capability Ports
+
+Record storage uses one explicit `org.kobol_lang.data.AggregateStore`:
+
+```kobol
+SAVE RECORD account USING store GIVING saved-account
+FIND RECORD account-id USING store GIVING optional-account
+DELETE RECORD account-id USING store VERSION expected-version
+```
+
+API, observability, and resilience use typed capability ports:
+
+```kobol
+REQUIRE SCOPE "orders:read" USING principal
+CHECK CORS request USING cors-policy GIVING cors-decision
+CHECK HEALTH USING health-registry GIVING health-report
+WRITE AUDIT audit-event USING audit-sink
+
+WITH BULKHEAD "payments.capacity" USING resilience POLICY bulkhead-policy:
+  CALL accept-payment
+END-BULKHEAD
+
+WITH CIRCUIT BREAKER "payments.remote" USING resilience POLICY breaker-policy:
+  CALL charge-payment
+END-CIRCUIT
+```
+
+These forms lower to capability-owned Java 8 ports. They add no implicit retry,
+fallback, transaction, secret logging, or vendor configuration.
+
 ---
 
 ## 6. Data Section (Working Storage)
@@ -2216,6 +2246,22 @@ PROCEDURE LoadPAN USING stored-pan : TEXT RETURNING TEXT(19):
   RETURN DECRYPT(stored-pan USING AES-256-GCM KEY pan-key)
 END-PROCEDURE
 ```
+
+Provider-neutral expression form:
+
+```kobol
+RETURN ENCRYPT plaintext USING KEY key-name MECHANISM HYBRID-PQC POLICY REQUIRE-HYBRID PURPOSE purpose
+RETURN DECRYPT envelope USING KEY key-name MECHANISM HYBRID-PQC POLICY REQUIRE-HYBRID PURPOSE purpose
+ENCRYPT FILE "invoice.pdf" USING KEY "document-key" MECHANISM HYBRID-PQC POLICY REQUIRE-HYBRID PURPOSE "invoice:archive" TO "invoice.pdf.kenc"
+DECRYPT FILE "invoice.pdf.kenc" USING KEY "document-key" MECHANISM HYBRID-PQC POLICY REQUIRE-HYBRID PURPOSE "invoice:archive" TO "invoice.pdf"
+```
+
+`MECHANISM` and `POLICY` values are standardized language tokens. The current
+implemented pair is `HYBRID-PQC` / `REQUIRE-HYBRID`. The other declared tokens
+are reserved and produce type-check errors until a reviewed adapter is added.
+
+`ENCRYPT` / `DECRYPT` expressions accept `TEXT` and `BYTES`. File statements
+stream binary content and publish output only after authentication succeeds.
 
 **File-level encryption:**
 ```kobol

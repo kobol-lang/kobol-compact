@@ -1,5 +1,4 @@
 package org.kobol_lang.compact.lsp
-import org.kobol_lang.compact.BuildInfo
 
 import org.kobol_lang.compact.lexer.LexException
 import org.kobol_lang.compact.lexer.Lexer
@@ -620,7 +619,7 @@ class KobolTextDocumentService(private val server: KobolLanguageServer) : TextDo
             // General: ANY diagnostic carrying a "did you mean: X" suggestion gets
             // a one-click replacement — covers undefined variables (E001),
             // unknown types, fields, modules, etc. without a per-code branch.
-            extractSuggestion(diagnosticMessage(diag))?.let { suggestion ->
+            extractSuggestion(lspMessageText(diag.message as Any))?.let { suggestion ->
                 val action = CodeAction("Change to '$suggestion'")
                 action.kind = CodeActionKind.QuickFix
                 action.diagnostics = listOf(diag)
@@ -632,7 +631,7 @@ class KobolTextDocumentService(private val server: KobolLanguageServer) : TextDo
             when (code) {
                 // E006 undefined procedure — offer PERFORM scaffold
                 "E006" -> {
-                    val msg = diagnosticMessage(diag)
+                    val msg = lspMessageText(diag.message as Any)
                     val procMatch = Regex("'([\\w-]+)'").find(msg)?.groupValues?.get(1) ?: continue
                     val action = CodeAction("Create PROCEDURE $procMatch")
                     action.kind = CodeActionKind.QuickFix
@@ -934,7 +933,7 @@ private fun org.kobol_lang.compact.diagnostic.Diagnostic.toLsp(severity: Diagnos
         Range(Position(line, col), Position(line, col + 1)),
         message,
         severity,
-        "${BuildInfo.COMPILER}",
+        "kobolc",
         code,
     )
     // Embed suggestion in related info so quick-fix code actions can parse it
@@ -942,28 +941,28 @@ private fun org.kobol_lang.compact.diagnostic.Diagnostic.toLsp(severity: Diagnos
     return diag
 }
 
-private fun diagnosticMessage(diag: Diagnostic): String {
-    val raw: Any = diag.message
-    if (raw is String) return raw
-    val either = raw.javaClass
-    val left = if (either.getMethod("isLeft").invoke(raw) as Boolean) {
-        either.getMethod("getLeft").invoke(raw)
-    } else {
-        either.getMethod("getRight").invoke(raw)
-    }
-    return when (left) {
-        is String -> left
-        is MarkupContent -> left.value
-        else -> error("Unsupported LSP diagnostic message type: ${left?.javaClass?.name}")
-    }
-}
-
 private fun LexException.toLspDiagnostic(): Diagnostic = Diagnostic(
     Range(Position(0, 0), Position(0, 1)),
     message ?: "Lex error",
     DiagnosticSeverity.Error,
-    "${BuildInfo.COMPILER}",
+    "kobolc",
 )
+
+private fun lspMessageText(message: Any): String {
+    if (message is String) return message
+    val left = message.javaClass.methods
+        .firstOrNull { it.name == "getLeft" && it.parameterCount == 0 }
+        ?.invoke(message) as? String
+    if (left != null) return left
+    val right = message.javaClass.methods
+        .firstOrNull { it.name == "getRight" && it.parameterCount == 0 }
+        ?.invoke(message)
+    return right?.javaClass?.methods
+        ?.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }
+        ?.invoke(right)
+        ?.toString()
+        ?: message.toString()
+}
 
 private fun ParseException.toLspDiagnostic(): Diagnostic {
     val line = (pos.line - 1).coerceAtLeast(0)
@@ -972,7 +971,7 @@ private fun ParseException.toLspDiagnostic(): Diagnostic {
         Range(Position(line, col), Position(line, col + 1)),
         message ?: "Parse error",
         DiagnosticSeverity.Error,
-        "${BuildInfo.COMPILER}",
+        "kobolc",
     )
 }
 
@@ -1062,7 +1061,7 @@ private val KEYWORD_DOC = mapOf(
     "STOP RUN"   to "Terminate the program",
     "LET"        to "Declare a local variable (type inferred or explicit)",
     "LOG"        to "Emit a structured log message (SLF4J)",
-    "CONCURRENT" to "Run branches concurrently on platform threads",
+    "CONCURRENT" to "Run branches concurrently on virtual threads",
     "VALIDATE"   to "Apply validation constraints to a value",
     "ASSERT"     to "Assert a boolean condition in tests",
     "SLEEP"      to "Pause execution for a duration",
@@ -1081,8 +1080,21 @@ private val KEYWORD_DOC = mapOf(
     "REJECT MESSAGE" to "Send the current message to terminal dead-letter handling",
     "AUTHENTICATE TOKEN" to "Validate one access token with the configured token port",
     "GENERATE OPENAPI" to "Generate OpenAPI text from typed metadata and an endpoint catalog",
+    "REQUIRE SCOPE" to "Require one scope on an authenticated principal; missing scope throws an explicit security error",
+    "CHECK CORS" to "Evaluate one CORS request; inspect the typed decision before sending response headers",
+    "CHECK HEALTH" to "Run every registered health probe; the report exposes the worst status without hiding probe failures",
+    "WRITE AUDIT" to "Record one sanitized typed audit event; never place secrets, tokens, or credentials in attributes",
     "WITH RETRY" to "Run one explicit body through a retry boundary",
     "WITH TIMEOUT" to "Run one explicit body through a timeout boundary",
+    "WITH BULKHEAD" to "Run one body through an explicitly named and sized concurrency boundary",
+    "WITH CIRCUIT BREAKER" to "Run one body through an explicitly named breaker; use policy and fallback intentionally",
+    "ENCRYPT" to "Protect TEXT, BYTES, or a file; always supply typed mechanism, policy, named key, and authenticated purpose",
+    "DECRYPT" to "Open authenticated protected data; wrong mechanism, policy, purpose, key, or tag fails",
+    "HYBRID-PQC" to "ML-KEM-768 plus X25519 key establishment; AES-256-GCM protects content",
+    "REQUIRE-HYBRID" to "Fail if hybrid PQC protection cannot be used; no silent fallback",
+    "MD5" to "Legacy compatibility only; use SHA-256 for new hashes and never for security integrity",
+    "SIGN DOCUMENT" to "Create a hybrid ECDSA + ML-DSA-65 signature with a named signing key",
+    "VERIFY DOCUMENT" to "Verify that both classical and post-quantum signatures are valid",
 )
 
 /**
@@ -1098,8 +1110,13 @@ private val CONTEXTUAL_KEYWORDS = listOf(
     "JOB", "SCHEDULE", "EVERY", "EVALUATE", "POLICY",
     "OPERATION", "METRIC", "DESCRIPTION", "TRANSACTION", "PUBLISH",
     "CONSUME", "RETRY", "REJECT", "MESSAGE", "AUTHENTICATE", "TOKEN",
+    "REQUIRE", "CHECK", "CORS", "HEALTH", "AUDIT",
     "GENERATE", "OPENAPI", "END-RETRY", "END-TIMEOUT",
+    "BULKHEAD", "CIRCUIT", "BREAKER", "END-BULKHEAD", "END-CIRCUIT",
     "GIVEN", "THEN",
+    // cryptography expressions (§19.3)
+    "BYTES", "MECHANISM", "PURPOSE", "CLASSICAL", "HYBRID-PQC", "PQC-ONLY",
+    "REQUIRE-CLASSICAL", "REQUIRE-HYBRID", "ALLOW-CLASSICAL-FALLBACK", "REQUIRE-PQC",
     // arithmetic rounding / precision presets (§12.4)
     "DECIMAL32", "DECIMAL64", "DECIMAL128", "UNLIMITED",
     "HALF-UP", "HALF-EVEN", "HALF-DOWN", "CEILING", "FLOOR",
@@ -1128,5 +1145,6 @@ private val CONTEXTUAL_KEYWORDS = listOf(
  * completion order.
  */
 internal val KOBOL_KEYWORDS: List<String> =
-    (Lexer.KEYWORDS.keys + CONTEXTUAL_KEYWORDS).distinct().sorted()
-
+    (Lexer.KEYWORDS.keys + KEYWORD_DOC.keys + CONTEXTUAL_KEYWORDS)
+        .distinct()
+        .sorted()

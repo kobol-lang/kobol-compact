@@ -74,7 +74,7 @@ jobs:
           $out = Join-Path $pwd "smoke-${{ matrix.target }}-${{ matrix.java }}"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
-          $compile = & $java -jar $jar examples/hello-world.kbl -o $out 2>&1 | Out-String
+          $compile = & $java -jar $jar .github/fixtures/hello-world.kbl -o $out 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or $compile -notmatch 'compiled to') {
             throw "Compile failed: $compile"
           }
